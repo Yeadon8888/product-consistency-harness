@@ -1,0 +1,442 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://consistency-harness.local/schemas/iteration_state.schema.json",
+  "title": "IterationState",
+  "description": "Persistent file-backed state machine for closed-loop self-iteration, idempotency receipts, budget tracking, monotonic Pareto best-candidate selection, and surgical escalation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "product_id",
+    "plan_id",
+    "status",
+    "started_at",
+    "updated_at",
+    "finished_at",
+    "config",
+    "budget",
+    "receipts",
+    "shots",
+    "assembly"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^run_[a-zA-Z0-9_-]{3,63}$"
+    },
+    "product_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$"
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^plan_[a-zA-Z0-9_-]{3,63}$"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "AWAITING_REVIEW",
+        "INITIALIZED",
+        "RUNNING",
+        "PASSED",
+        "ESCALATED_PARTIAL",
+        "FAILED",
+        "BUDGET_EXCEEDED",
+        "CANCELLED"
+      ]
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_score",
+        "max_iterations_per_shot",
+        "max_keyframe_attempts",
+        "max_total_spend_cny",
+        "allow_live_apis",
+        "allow_hybrid_composite_fallback",
+        "dry_run"
+      ],
+      "properties": {
+        "target_score": { "type": "number", "minimum": 80.0, "maximum": 100.0, "default": 99.0 },
+        "max_iterations_per_shot": { "type": "integer", "minimum": 1, "maximum": 20, "default": 5 },
+        "max_keyframe_attempts": { "type": "integer", "minimum": 1, "maximum": 10, "default": 3 },
+        "max_total_spend_cny": { "type": "number", "minimum": 0.0 },
+        "allow_live_apis": { "type": "boolean", "default": false },
+        "allow_hybrid_composite_fallback": { "type": "boolean", "default": true },
+        "dry_run": { "type": "boolean", "default": false }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spent_cny", "keyframe_cny", "video_cny", "audit_cny", "remaining_cny"],
+      "properties": {
+        "spent_cny": { "type": "number", "minimum": 0.0 },
+        "keyframe_cny": { "type": "number", "minimum": 0.0 },
+        "video_cny": { "type": "number", "minimum": 0.0 },
+        "audit_cny": { "type": "number", "minimum": 0.0 },
+        "remaining_cny": { "type": "number", "minimum": 0.0 }
+      }
+    },
+    "receipts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ProviderReceipt" }
+    },
+    "shots": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/ShotIterationState" }
+    },
+    "assembly": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "assembled_video_path",
+        "final_audit_report_path",
+        "html_report_path",
+        "final_score",
+        "passed",
+        "assembled_at"
+      ],
+      "properties": {
+        "assembled_video_path": { "type": ["string", "null"] },
+        "final_audit_report_path": { "type": ["string", "null"] },
+        "html_report_path": { "type": ["string", "null"] },
+        "final_score": { "type": ["number", "null"], "minimum": 0.0, "maximum": 100.0 },
+        "passed": { "type": "boolean" },
+        "assembled_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "ShotId": {
+      "type": "string",
+      "pattern": "^shot_[0-9]{2,3}(_[a-z0-9]+)?$"
+    },
+    "CandidateId": {
+      "type": "string",
+      "pattern": "^shot_[0-9]{2,3}(_[a-z0-9]+)?_v[0-9]{1,2}$"
+    },
+    "ShotStrategy": {
+      "type": "string",
+      "enum": [
+        "static_packshot_motion",
+        "first_last_frame_lock",
+        "keyframe_i2v",
+        "multi_ref_r2v",
+        "motion_transfer",
+        "hybrid_composite"
+      ]
+    },
+    "ProviderName": {
+      "type": "string",
+      "enum": [
+        "mock",
+        "cangyuan",
+        "autodl",
+        "hypit",
+        "tokensfactory",
+        "yunwu",
+        "bltcy",
+        "minimax_cli",
+        "local_composite"
+      ]
+    },
+    "RepairLevel": {
+      "type": "string",
+      "enum": [
+        "L1_PROMPT_PATCH",
+        "L2_KEYFRAME_REANCHOR",
+        "L3_TEMPORAL_ANCHOR_TIGHTEN",
+        "L4_PROVIDER_STRATEGY_SWITCH",
+        "L5_HYBRID_COMPOSITE_OR_SPLIT"
+      ]
+    },
+    "ProviderReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt_id",
+        "idempotency_key",
+        "provider",
+        "model",
+        "stage",
+        "shot_id",
+        "candidate_id",
+        "external_task_id",
+        "state",
+        "cost_cny",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "receipt_id": { "type": "string", "pattern": "^rcpt_[a-zA-Z0-9_-]{3,63}$" },
+        "idempotency_key": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "provider": { "$ref": "#/$defs/ProviderName" },
+        "model": { "type": "string", "minLength": 1 },
+        "stage": { "type": "string", "enum": ["bible", "keyframe", "video", "vlm_audit", "audio"] },
+        "shot_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/ShotId" },
+            { "type": "null" }
+          ]
+        },
+        "candidate_id": { "type": ["string", "null"] },
+        "external_task_id": { "type": ["string", "null"] },
+        "state": {
+          "type": "string",
+          "enum": ["pending", "accepted", "completed", "failed", "submission_unknown"]
+        },
+        "cost_cny": { "type": "number", "minimum": 0.0 },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "KeyframeAttempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attempt",
+        "role",
+        "image_path",
+        "audit_report_path",
+        "score",
+        "passed",
+        "provider",
+        "model",
+        "cost_cny"
+      ],
+      "properties": {
+        "attempt": { "type": "integer", "minimum": 1 },
+        "role": { "type": "string", "enum": ["start", "end"] },
+        "image_path": { "type": "string", "minLength": 1 },
+        "audit_report_path": { "type": ["string", "null"] },
+        "score": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+        "passed": { "type": "boolean" },
+        "provider": { "$ref": "#/$defs/ProviderName" },
+        "model": { "type": "string" },
+        "cost_cny": { "type": "number", "minimum": 0.0 }
+      }
+    },
+    "RepairRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repair_id",
+        "from_candidate_id",
+        "to_candidate_id",
+        "trigger_defect_ids",
+        "repair_level",
+        "action_type",
+        "rationale",
+        "patch_diff",
+        "applied_at"
+      ],
+      "properties": {
+        "repair_id": { "type": "string", "pattern": "^rep_[a-z0-9_-]{1,48}$" },
+        "from_candidate_id": { "$ref": "#/$defs/CandidateId" },
+        "to_candidate_id": { "$ref": "#/$defs/CandidateId" },
+        "trigger_defect_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^def_[a-z0-9_-]{1,48}$" }
+        },
+        "repair_level": { "$ref": "#/$defs/RepairLevel" },
+        "action_type": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "rationale": { "type": "string", "minLength": 3 },
+        "patch_diff": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Structured diff of changed parameters (prompt additions, strategy change, motion reduction, ref bindings, provider/model switch)."
+        },
+        "applied_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "CandidateRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate_id",
+        "attempt_index",
+        "parent_candidate_id",
+        "strategy",
+        "provider",
+        "model",
+        "start_keyframe_path",
+        "end_keyframe_path",
+        "video_path",
+        "prompt_snapshot",
+        "repair_applied",
+        "audit_id",
+        "audit_report_path",
+        "composite_score",
+        "critical_count",
+        "major_count",
+        "minor_count",
+        "passed",
+        "is_regression",
+        "selected_as_best",
+        "cost_cny",
+        "created_at"
+      ],
+      "properties": {
+        "candidate_id": { "$ref": "#/$defs/CandidateId" },
+        "attempt_index": { "type": "integer", "minimum": 1 },
+        "parent_candidate_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/CandidateId" },
+            { "type": "null" }
+          ]
+        },
+        "strategy": { "$ref": "#/$defs/ShotStrategy" },
+        "provider": { "$ref": "#/$defs/ProviderName" },
+        "model": { "type": "string" },
+        "start_keyframe_path": { "type": ["string", "null"] },
+        "end_keyframe_path": { "type": ["string", "null"] },
+        "video_path": { "type": ["string", "null"] },
+        "prompt_snapshot": { "type": "string" },
+        "repair_applied": {
+          "oneOf": [
+            { "$ref": "#/$defs/RepairRecord" },
+            { "type": "null" }
+          ]
+        },
+        "audit_id": {
+          "oneOf": [
+            { "type": "string", "pattern": "^audit_[a-zA-Z0-9_-]{3,63}$" },
+            { "type": "null" }
+          ]
+        },
+        "audit_report_path": { "type": ["string", "null"] },
+        "composite_score": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+        "critical_count": { "type": "integer", "minimum": 0 },
+        "major_count": { "type": "integer", "minimum": 0 },
+        "minor_count": { "type": "integer", "minimum": 0 },
+        "passed": { "type": "boolean" },
+        "is_regression": { "type": "boolean" },
+        "selected_as_best": { "type": "boolean" },
+        "cost_cny": { "type": "number", "minimum": 0.0 },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "EscalationReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "best_candidate_id",
+        "remaining_defect_ids",
+        "worst_evidence_frames",
+        "recommended_human_actions"
+      ],
+      "properties": {
+        "reason": { "type": "string", "minLength": 3 },
+        "best_candidate_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/CandidateId" },
+            { "type": "null" }
+          ]
+        },
+        "remaining_defect_ids": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^def_[a-z0-9_-]{1,48}$" }
+        },
+        "worst_evidence_frames": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "recommended_human_actions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "ShotIterationState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shot_id",
+        "status",
+        "current_attempt",
+        "max_attempts",
+        "best_candidate_id",
+        "best_score",
+        "best_critical_count",
+        "best_major_count",
+        "keyframe_gate_history",
+        "candidates",
+        "repair_history",
+        "escalation_report"
+      ],
+      "properties": {
+        "shot_id": { "$ref": "#/$defs/ShotId" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "AWAITING_REVIEW",
+            "PENDING",
+            "KEYFRAME_GATE",
+            "GENERATING",
+            "AUDITING",
+            "REPAIRING",
+            "PASSED",
+            "ESCALATED",
+            "FAILED"
+          ]
+        },
+        "current_attempt": { "type": "integer", "minimum": 0 },
+        "max_attempts": { "type": "integer", "minimum": 1 },
+        "best_candidate_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/CandidateId" },
+            { "type": "null" }
+          ]
+        },
+        "best_score": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+        "best_critical_count": { "type": "integer", "minimum": 0 },
+        "best_major_count": { "type": "integer", "minimum": 0 },
+        "keyframe_gate_history": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/KeyframeAttempt" }
+        },
+        "candidates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CandidateRecord" }
+        },
+        "repair_history": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RepairRecord" }
+        },
+        "escalation_report": {
+          "oneOf": [
+            { "$ref": "#/$defs/EscalationReport" },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

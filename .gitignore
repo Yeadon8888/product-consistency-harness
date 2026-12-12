@@ -1,0 +1,63 @@
+# Python & Virtual Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment Files & Secrets (NEVER commit credentials!)
+.env
+.env.*
+!.env.example
+credentials.env
+image_keys.env
+*.key
+*.pem
+*.p12
+*.pfx
+*.secret
+*.token
+secrets/
+
+# Generated Runs, Outputs & Large Media Artifacts
+runs/
+outputs/
+demo_run/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.flac
+
+# OS & Editor Noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Keep lightweight synthetic sample assets tracked for instant smoke testing
+!examples/sample_product/assets/
+!examples/sample_product/assets/*.png
+
+# Local product facts and reviewer records
+product_truth.json
+masters.lock.json
+masters.lock.tmp

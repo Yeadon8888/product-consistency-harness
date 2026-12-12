@@ -1,0 +1,476 @@
+# ==============================================================================
+# Single Source of Truth (SSOT) — Team Strict Default Media Base Stack
+# 团队严格默认多媒体底座配置（Hypit + 沧元算力 + AutoDL）
+# ==============================================================================
+# Verified Date: 2026-12-12
+# Verification Ledger: docs/base_stack_verification.md
+# Security Invariant: ZERO API keys, tokens, cookies, or passwords in this file.
+# All credentials are referenced by private file path + environment variable name.
+# ==============================================================================
+
+schema_version: "1.0"
+stack_name: "product_default"
+verified_at: "2026-12-12"
+
+# ------------------------------------------------------------------------------
+# 1. Global Hard Policy Guards (ZERO EXCEPTIONS)
+# ------------------------------------------------------------------------------
+policy:
+  forbid_hypihub: true
+  allow_extra_providers: false
+  default_allow_live_apis: false
+  require_user_confirmation_for_paid_calls: true
+  persist_task_id_before_poll: true
+  forbid_blind_resubmit_on_unknown: true
+  forbid_silent_asset_drop: true
+  forbid_silent_downgrade: true
+  post_gen_text_only: true  # METH-05: never ask diffusion models to burn in subtitles/CTAs
+  disallowed_providers:
+    - "hypihub"
+    - "tokensfactory"
+    - "yunwu"
+    - "bltcy"
+    - "minimax_cli"
+    - "kling"
+    - "veo"
+    - "sora"
+    - "creatok"
+
+# ------------------------------------------------------------------------------
+# 2. Private Credential Files (Outside Repo, chmod 600)
+# ------------------------------------------------------------------------------
+credential_files:
+  cangyuan_credentials:
+    path: "~/.config/cangyuan/credentials.env"
+    required_chmod: "0600"
+    env_var_override: "CANGYUAN_CREDENTIALS_FILE"
+  cangyuan_image_keys:
+    path: "~/.config/cangyuan/image_keys.env"
+    required_chmod: "0600"
+    env_var_override: "CANGYUAN_IMAGE_KEYS_FILE"
+  autodl_credentials:
+    path: "~/.config/autodl/credentials.env"
+    required_chmod: "0600"
+    env_var_override: "AUTODL_CREDENTIALS_FILE"
+
+# ------------------------------------------------------------------------------
+# 3. Orchestration, Timeline Assembly, Post-Gen Subtitles & Export (Hypit ONLY)
+# ------------------------------------------------------------------------------
+orchestration:
+  provider: "hypit"
+  role: "local_timeline_assembly_subtitles_and_export"
+  forbid_hypihub: true
+  binary:
+    command: "hypit"
+    env_var_override: "HYPIT_BIN"
+    verified_path: "/opt/homebrew/bin/hypit"
+    verified_version: "0.3.1"
+    distribution_dir: "/opt/homebrew/lib/node_modules/@hypit/hypit"
+  skill_paths:
+    - "~/.agents/skills/hypit"
+    - "~/.gemini/config/skills/hypit"
+  forbidden:
+    packages:
+      - "@hypit/provider-hypihub"
+    endpoint_names:
+      - "hypihub.default"
+    base_urls:
+      - "https://hypit.ai"
+    credential_keys:
+      - "hypihub.oauth"
+      - "HYPIT_HUB_API_KEY"
+  local_runtime_profile_template:
+    format: "hypit.runtime-local@1"
+    dataRoot: ".hypit/runtimes/local"
+    credentials: {}
+    endpoints:
+      media.local:
+        use: "@hypit/media-local"
+        config:
+          defaultConcurrency: 2
+          ffmpegPath: "/opt/homebrew/bin/ffmpeg"
+          ffprobePath: "/opt/homebrew/bin/ffprobe"
+      html.local:
+        use: "@hypit/provider-html-local"
+        config:
+          workers: 2
+          defaultConcurrency: 1
+          chromePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          ffmpegPath: "/opt/homebrew/bin/ffmpeg"
+          ffprobePath: "/opt/homebrew/bin/ffprobe"
+    bindings: {}
+  local_media_import:
+    image_tag: "<asset:Image id=\"...\" src=\"./assets/...\"/>"
+    video_tag: "<asset:Video id=\"...\" src=\"./assets/...\"/>"
+    audio_tag: "<asset:Audio id=\"...\" src=\"./assets/...\"/>"
+    normalize_tag: "<mediaop:Normalize ... video=\"primary-moving\" audio=\"default|none\" span-authority=\"video\"/>"
+    note: "Import externally generated Cangyuan PNGs and AutoDL MP4s strictly as local project files; never invoke hosted model providers inside Hypit."
+  deterministic_fallback:
+    provider: "ffmpeg"
+    ffmpeg_path: "/opt/homebrew/bin/ffmpeg"
+    ffprobe_path: "/opt/homebrew/bin/ffprobe"
+    never_fallback_to_hypihub: true
+  verification_status:
+    installed: true
+    configured: true
+    connectivity_verified: true  # local-only runtime; 0 remote endpoints
+    real_generation_verified: true
+
+# ------------------------------------------------------------------------------
+# 4. Video Understanding (Host Native Gemini FIRST, Cangyuan Gemini Fallback)
+#    Strictly separated from ASR / Transcription and Word-Level Alignment!
+# ------------------------------------------------------------------------------
+video_understanding:
+  capability_separation:
+    video_understanding: "Visual, temporal, brand/typography, geometry, and product-consistency comprehension across video clips & sampled frames."
+    asr_transcription: "Speech-to-text transcription of spoken audio tracks (separate task; e.g. Cangyuan gemini-stt or local Whisper)."
+    word_level_alignment: "Sub-second word-level timestamp alignment for beat-synced subtitles/edits (separate task; e.g. Hypit local @hypit/provider-whisperx-local)."
+  primary:
+    mode: "agent_native_gemini"
+    provider: "host_agent"
+    method: "read_file on local MP4 (e.g. assembled.mp4), contact_sheet.jpg, or extracted PNG frames"
+    cost_cny: 0.0
+    notes: "Reads MP4 natively as timestamped visual frames (1 fps observed) for product consistency audit; does NOT replace ASR or word-level alignment."
+    verification_status:
+      installed: true
+      configured: true
+      connectivity_verified: true
+      real_generation_verified: true
+  fallback:
+    mode: "cangyuan_gemini_vlm"
+    provider: "cangyuan"
+    when_to_use: "ONLY when the host agent lacks native multimodal video reading or batch API automation is required."
+    base_urls:
+      direct: "https://direct-api.cangyuansuanli.cn"  # REQUIRED for Base64/inline video & image payloads
+      cn: "https://ai.cangyuansuanli.cn"
+      env_vars:
+        - "CANGYUAN_DIRECT_BASE_URL"
+        - "CANGYUAN_BASE_URL"
+        - "CANGYUAN_CN_BASE_URL"
+    endpoints:
+      openai_chat: "/v1/chat/completions"
+      gemini_native: "/v1beta/models/{model}:generateContent"
+      models_list: "/v1/models"
+      pricing_catalog: "/api/pricing"
+    auth:
+      header: "Authorization: Bearer <KEY>"
+      gemini_native_header: "x-goog-api-key: <KEY>"
+      env_vars_priority:
+        - "CANGYUAN_VLM_API_KEY"
+        - "CANGYUAN_VISION_KEY"
+      credential_file: "~/.config/cangyuan/credentials.env"
+    default_model:
+      id: "gemini-3.8-flash"
+      required_group: "LLM-Gemini-anti"
+      supported_endpoints: ["openai", "gemini"]
+      model_ratio: 0.375
+      completion_ratio: 5.0
+      group_ratio: 0.84
+      notes: "Primary fast multimodal video/image understanding model on Cangyuan."
+    fallback_models:
+      - id: "gemini-4-hydrogen"
+        required_groups: ["LLM-Gemini-vertex", "LLM-Gemini-anti"]
+        supported_endpoints: ["openai", "gemini"]
+        model_ratio: 0.75
+        completion_ratio: 5.0
+      - id: "gemini-3.1-pro-preview"
+        required_groups: ["LLM-Gemini-vertex"]
+        supported_endpoints: ["openai", "gemini"]
+        model_ratio: 1.0
+        completion_ratio: 6.0
+      - id: "gemini-4-argon"
+        required_groups: ["LLM-Gemini-vertex", "LLM-Gemini-anti"]
+        supported_endpoints: ["openai", "gemini"]
+        model_ratio: 2.0
+        completion_ratio: 5.0
+    multimodal_contract:
+      video_part_format: '{"type": "video_url", "video_url": "https://... or data:video/mp4;base64,..."}'
+      image_part_format: '{"type": "image_url", "image_url": {"url": "https://... or data:image/png;base64,..."}}'
+      max_single_attachment_mb: 12
+      max_video_or_audio_duration_sec: 180
+      video_billing_tokens_per_sec: 263
+      audio_billing_tokens_per_sec: 32
+      strict_error_on_limit_exceeded: true  # Returns HTTP 400 rather than silently ignoring media
+    verification_status:
+      installed: true
+      configured: false
+      connectivity_verified: true  # Auth & endpoint reachability verified; catalog & docs verified
+      real_generation_verified: false
+      remediation: "Sign into https://ai.cangyuansuanli.cn/dashboard, create or rebind a token under group 'LLM-Gemini-anti' (for gemini-3.8-flash / gemini-4-hydrogen) or 'LLM-Gemini-vertex', and save it as CANGYUAN_VISION_KEY in ~/.config/cangyuan/credentials.env (chmod 600)."
+
+# ------------------------------------------------------------------------------
+# 5. Image Generation & Editing — 沧元算力 (Cangyuan ONLY)
+#    Default: GPT Image 2.6 | Fallback: Nano Banana 3
+# ------------------------------------------------------------------------------
+image_generation:
+  provider: "cangyuan"
+  base_urls:
+    direct: "https://direct-api.cangyuansuanli.cn"  # MANDATORY when sending Base64 data:image/... references
+    cn: "https://ai.cangyuansuanli.cn"
+    env_vars:
+      - "CANGYUAN_DIRECT_BASE_URL"
+      - "CANGYUAN_CN_BASE_URL"
+      - "CANGYUAN_BASE_URL"
+  endpoints:
+    generate: "/v1/images/generations"
+    edit: "/v1/images/edits"
+    poll: "/v1/images/generations/{task_id}"
+    models_list: "/v1/models"
+  transport_rules:
+    async_default: true
+    poll_interval_sec: 4.0
+    max_poll_wait_sec: 240
+    terminal_success_statuses: ["completed", "succeeded", "success"]
+    terminal_failure_statuses: ["failed", "error", "cancelled"]
+    detect_output_format_from_bytes: true  # gemini-nano-banana-3 returns JPEG bytes via CDN URL
+  default_model:
+    family: "gpt-image-2.6"
+    id: "gpt-image-2.6-sunburst"
+    role: "default_precision_product_edit_and_2k_keyframe_anchor"
+    group: "IMAGE"
+    auth_env_vars_priority:
+      - "CANGYUAN_IMAGE_API_KEY"
+      - "CANGYUAN_IMAGE_KEY"
+      - "CANGYUAN_API_KEY"
+    credential_file: "~/.config/cangyuan/image_keys.env"
+    request_endpoint: "/v1/images/generations"  # Accepts images[] for both T2I and multi-ref I2I edit
+    reference_field: "images"  # Array of HTTPS URLs or data:image/...;base64,... (do NOT use singular 'image')
+    max_reference_images: 9
+    accepts_base64_data_uri: true
+    supports_transparent_background: true
+    output_formats: ["png", "jpeg", "webp"]
+    default_output_format: "png"
+    size_param_examples: ["3:4", "9:16", "16:9", "1:1", "4:5"]
+    forbidden_params: ["quality", "aspect_ratio", "complexity", "markup", "input_fidelity", "prompt_rewriter", "stream"]
+    pricing:
+      quota_type: "per_image_flat"
+      estimated_cost_cny: 0.015
+      group_ratio: 1.0
+    verified_benchmark:
+      resolution: "2448x3264"
+      format: "PNG"
+      latency_sec: 62.01
+      ocr_exact_match: true  # ["FLOWFIELD", "LUMIERE", "50ml"]
+    verification_status:
+      installed: true
+      configured: true
+      connectivity_verified: true
+      real_generation_verified: true
+  default_model_variants:
+    fast_layout:
+      id: "gpt-image-2.6-flare"
+      group: "IMAGE"
+      role: "fast_iteration_and_commercial_layout_2_6"
+      max_reference_images: 9
+      accepts_base64_data_uri: true
+      forbidden_params: ["quality", "aspect_ratio", "complexity", "markup", "input_fidelity", "prompt_rewriter", "stream"]
+      estimated_cost_cny: 0.015
+      verified_benchmark:
+        resolution: "2448x3264"
+        format: "PNG"
+        latency_sec: 36.32
+        ocr_exact_match: true
+      verification_status:
+        installed: true
+        configured: true
+        connectivity_verified: true
+        real_generation_verified: true
+    high_ref_2k_tier:
+      id: "gpt-image-2.6-sunburst-2k"
+      group: "IMAGE"
+      role: "use_when_10_to_16_reference_images_or_explicit_quality_required"
+      max_reference_images: 16
+      supports_quality_param: true  # low, medium, high, xhigh (max is 1K-only for sunburst)
+      estimated_cost_cny: 0.20
+    official_c2pa_channel:
+      id: "gpt-image-2.6-sunburst-o"
+      fast_id: "gpt-image-2.6-flare-o"
+      group: "IMAGE-GPT-OpenAiKey"
+      auth_env_vars_priority:
+        - "CANGYUAN_GPT_OFFICIAL_API_KEY"
+      credential_file: "~/.config/cangyuan/image_keys.env"
+      max_reference_images: 16
+      accepts_base64_data_uri_in_async_edit: false  # Live-verified: async /v1/images/edits requires public HTTP/HTTPS URLs
+      pricing:
+        quota_type: "token_based"
+        model_ratio: 37.5
+        completion_ratio: 2.0
+        group_ratio: 3.3
+      notes: "Use only when official C2PA provenance is explicitly required AND reference images are staged on public HTTPS URLs."
+  fallback_model:
+    family: "nano-banana-3"
+    id: "gemini-nano-banana-3"
+    role: "fallback_and_10_to_14_ref_or_layer_decomposition_engine"
+    group: "IMAGE"
+    auth_env_vars_priority:
+      - "CANGYUAN_IMAGE_API_KEY"
+      - "CANGYUAN_IMAGE_KEY"
+      - "CANGYUAN_API_KEY"
+    credential_file: "~/.config/cangyuan/image_keys.env"
+    request_endpoint: "/v1/images/generations"
+    gemini_native_endpoint: "/v1beta/models/gemini-nano-banana-3:generateContent"
+    reference_field: "images"
+    max_reference_images: 14
+    max_single_ref_mb: 35
+    accepts_base64_data_uri: true
+    supports_mask: false
+    supports_layer_decomposition: true  # Prompt-driven multi-layer transparent PNG decomposition (useful for L5 composite)
+    size_param_examples: ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9"]
+    quality_param:
+      supported: true
+      allowed: ["1k", "2k", "4k"]
+      default: "2k"  # Same flat ¥0.075 price as 1k; verified 1752x2336 at 2k vs 864x1152 at 1k
+    pricing:
+      quota_type: "per_image_flat"
+      estimated_cost_cny: 0.075
+      group_ratio: 1.0
+    verified_benchmark:
+      resolution_2k: "1752x2336"
+      resolution_1k: "864x1152"
+      format: "JPEG"
+      latency_2k_sec: 37.40
+      latency_1k_sec: 48.25
+      ocr_exact_match: true  # ["FLOWFIELD", "LUMIERE", "50ml"]
+      notes: "Excellent photorealistic glass/lighting & 14-ref capacity; slightly more creative reinterpretation of flat/opaque geometry than GPT Image 2.6."
+    verification_status:
+      installed: true
+      configured: true
+      connectivity_verified: true
+      real_generation_verified: true
+
+# ------------------------------------------------------------------------------
+# 6. Video Generation — AutoDL Hosted ComfyUI ONLY
+#    Default: minimax_h3_zm_u24 | Fast ("高速版"): minimax_h3_zm_u08
+#    STRICT COST GUARD: Read-only schema & auth verified; ZERO paid test jobs run.
+# ------------------------------------------------------------------------------
+video_generation:
+  provider: "autodl_comfyui"
+  base_url: "https://autodl.art"
+  base_url_env_var: "AUTODL_BASE_URL"
+  console_url: "https://www.autodl.art/large-model/comfyui"
+  api_docs_url: "https://autodl.art/docs/comfyui_api/"
+  auth:
+    credential_file: "~/.config/autodl/credentials.env"
+    env_vars_priority:
+      - "AUTODL_COMFYUI_TOKEN"
+      - "AUTODL_API_KEY"
+    header_format: "Authorization: <TOKEN>"  # Official docs omit 'Bearer '; both raw & Bearer verified passing auth (HTTP 200 vs 401)
+    token_group_required: "ComfyUI"
+  endpoints:
+    submit_method: "POST"
+    submit_path: "/api/v1/comfyui/comfyui_workflow/{workflow_id}"
+    poll_method: "GET"
+    poll_path: "/api/v1/comfyui/comfyui_workflow/result/{task_id}"
+  workflows:
+    default:
+      id: "minimax_h3_zm_u24"
+      display_name: "H3多图多音频生视频(升级画质)"
+      profile_name: "default"
+      description: "Default AutoDL ComfyUI workflow for multi-image + multi-audio product video generation."
+    fast:
+      id: "minimax_h3_zm_u08"
+      display_name: "H3多图多音频生视频(高速版)"
+      profile_name: "fast"
+      explicit_user_request_only: true
+      trigger_keywords: ["高速版", "fast"]
+      description: "Switch to this workflow ONLY when the user explicitly requests '高速版' (fast mode)."
+  input_schema:
+    # Identical verified JSON payload contract for both minimax_h3_zm_u24 and minimax_h3_zm_u08
+    prompt:
+      type: "string"
+      required: true
+      min_chars: 1
+      max_chars: 20000
+    ref_images:
+      wire_format: "flat_indexed_keys"  # ref_image_0 .. ref_image_8 (NOT an array!)
+      key_pattern: "ref_image_{index}"
+      min_count: 1  # ref_image_0 is REQUIRED
+      max_count: 9  # indices 0..8
+      supported_formats: ["JPG", "PNG", "WebP"]
+      transport: "public_http_or_https_url_only"  # Schema specifies 参考图片URL; local files must be staged to reachable URL
+    ref_audios:
+      wire_format: "flat_indexed_keys"  # ref_audio_0 .. ref_audio_2 (NOT an array!)
+      key_pattern: "ref_audio_{index}"
+      min_count: 0
+      max_count: 3  # indices 0..2
+      supported_formats: ["MP3", "WAV", "FLAC"]
+      transport: "public_http_or_https_url_only"
+    duration:
+      type: "integer"
+      required: false
+      min_sec: 1
+      max_sec: 15
+      default_sec: 5
+    resolution:
+      type: "string"
+      required: false
+      default: "768p竖"
+      allowed_values:
+        - "480p竖"
+        - "768p竖"
+        - "480p横"
+        - "768p横"
+        - "480p(1:1)"
+        - "768p(1:1)"
+    seed:
+      type: "integer"
+      required: false
+  honest_capability_diffs:
+    - "Target spec (<=9 images, <=3 audio, 1-15s, 480p/768p portrait & landscape) MATCHES live schema for BOTH minimax_h3_zm_u24 and minimax_h3_zm_u08, plus bonus 1:1 square support."
+    - "Inputs use flat keys (ref_image_0..8, ref_audio_0..2) and ref_image_0 is REQUIRED; passing >9 images or >3 audio clips MUST fail fast rather than silently dropping assets."
+    - "Media inputs require reachable HTTP/HTTPS URLs; adapters MUST stage local files (e.g. ephemeral presigned/object URL) or fail loudly instead of passing local paths or silently dropping refs."
+    - "Neither minimax_h3_zm_u24 nor minimax_h3_zm_u08 exposes dedicated first_frame / last_frame or ref_video slots (no native sandwich-lock parameter)."
+    - "Polling status casing differs between docs ('QUEUED'/'RUNNING'/'SUCCESS'/'FAILED') and drawer output example ('completed'); adapter MUST normalize status case-insensitively."
+  pricing_cny_per_sec:
+    # Identical published tariff for minimax_h3_zm_u24 and minimax_h3_zm_u08
+    "480p":
+      peak_08_00_to_24_00: 0.040
+      offpeak_00_00_to_08_00: 0.030
+    "768p":
+      peak_08_00_to_24_00: 0.050
+      offpeak_00_00_to_08_00: 0.040
+  polling_and_idempotency:
+    persist_task_id_before_poll: true
+    receipt_file_in_run: "iteration_state.json"
+    forbid_blind_resubmit_on_submission_unknown: true
+    min_poll_interval_sec: 5.0
+    max_poll_wait_sec: 900
+    in_progress_statuses: ["QUEUED", "RUNNING", "queued", "running", "pending", "processing"]
+    terminal_success_statuses: ["SUCCESS", "completed", "succeeded"]
+    terminal_failure_statuses: ["FAILED", "failed", "error", "cancelled"]
+    result_extraction: "data.results[].url (handle both object {url, type, file_type} and string items)"
+    result_url_ttl_hours: 24  # Download immediately after completion; expired URLs cannot be recovered
+  verification_status:
+    installed: true
+    configured: true
+    connectivity_verified: true  # Auth verified via read-only GET (HTTP 200 authenticated vs HTTP 401 unauthenticated); live workflow schemas verified
+    real_generation_verified: false  # Intentionally NOT run per strict zero-spend AutoDL guard
+
+# ------------------------------------------------------------------------------
+# 7. On-Demand Extensions (Inspect Cangyuan or AutoDL ONLY — No 3rd-Party Vendors)
+# ------------------------------------------------------------------------------
+on_demand_extensions:
+  allowed_platforms: ["cangyuan", "autodl", "hypit_local"]
+  tts:
+    - platform: "autodl_comfyui"
+      workflow_id: "indextts2-v1"
+      pricing_note: "¥0.001/s (peak & offpeak)"
+    - platform: "cangyuan"
+      model_id: "gemini-tts"
+      required_group: "AUDIO"
+  asr_transcription:
+    - platform: "cangyuan"
+      model_id: "gemini-stt"
+      required_group: "AUDIO"
+  word_level_alignment:
+    - platform: "hypit_local"
+      package: "@hypit/provider-whisperx-local"
+      capability: "@hypit/whisperx@1#whisperx-alignment"
+  music:
+    - platform: "cangyuan"
+      required_groups: ["MUSIC", "MUSIC-特惠线"]
+      notes: "Suno music workflow on Cangyuan"
+  upscale:
+    - platform: "cangyuan"
+      model_ids: ["topaz-upscale-precision", "topaz-upscale-generative", "topaz-sharpen", "topaz-denoise"]
+      required_group: "IMAGE"

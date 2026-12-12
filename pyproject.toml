@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "consistency-harness"
+version = "0.1.0"
+description = "Closed-loop >=99% Product Consistency Video Generation, Inspection, and Self-Iteration Harness"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7",
+    "jsonschema[format-nongpl]>=4.22",
+    "Pillow>=10.0",
+    "numpy>=1.26",
+    "httpx>=0.27",
+    "click>=8.1",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pytest>=8.0",
+    "python-dotenv>=1.0",
+    "python-multipart>=0.0.9",
+    "PyYAML>=6.0",
+]
+
+[project.scripts]
+consistency-harness = "consistency_harness.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/consistency_harness"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests", "."]
+addopts = "-q"

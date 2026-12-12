@@ -1,0 +1,440 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://consistency-harness.local/schemas/audit_report.schema.json",
+  "title": "AuditReport",
+  "description": "Multi-layer product consistency inspection report combining deterministic CV/OCR/technical metrics and structured side-by-side VLM evaluation with hard-fail veto enforcement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "audit_id",
+    "run_id",
+    "product_id",
+    "shot_id",
+    "candidate_id",
+    "artifact_type",
+    "artifact_path",
+    "audited_at",
+    "target_score",
+    "passed",
+    "decision",
+    "composite_score",
+    "raw_weighted_score",
+    "hard_fail_triggered",
+    "hard_fail_reasons",
+    "dimension_scores",
+    "deterministic_metrics",
+    "vlm_audit",
+    "sampled_frames",
+    "defects",
+    "defect_counts",
+    "audit_cost_cny",
+    "duration_ms"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "audit_id": {
+      "type": "string",
+      "pattern": "^audit_[a-zA-Z0-9_-]{3,63}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^run_[a-zA-Z0-9_-]{3,63}$"
+    },
+    "product_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$"
+    },
+    "shot_id": {
+      "oneOf": [
+        { "type": "string", "pattern": "^shot_[0-9]{2,3}(_[a-z0-9]+)?$" },
+        { "type": "null" }
+      ],
+      "description": "Null only when artifact_type is assembled_video."
+    },
+    "candidate_id": {
+      "oneOf": [
+        { "type": "string", "pattern": "^shot_[0-9]{2,3}(_[a-z0-9]+)?_v[0-9]{1,2}$" },
+        { "type": "string", "pattern": "^kf_shot_[0-9]{2,3}(_[a-z0-9]+)?_(start|end)_a[0-9]{1,2}$" },
+        { "type": "string", "const": "assembled_final" }
+      ]
+    },
+    "artifact_type": {
+      "type": "string",
+      "enum": ["keyframe", "video_shot", "assembled_video"]
+    },
+    "artifact_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "contact_sheet_path": {
+      "type": ["string", "null"]
+    },
+    "audited_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "target_score": {
+      "type": "number",
+      "minimum": 80.0,
+      "maximum": 100.0,
+      "default": 99.0
+    },
+    "passed": {
+      "type": "boolean"
+    },
+    "decision": {
+      "type": "string",
+      "enum": ["PASS", "FAIL_SCORE", "FAIL_HARD_GATE", "NEEDS_AGENT_VLM_REVIEW", "ERROR"]
+    },
+    "composite_score": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 100.0,
+      "description": "Final consistency score after applying hard-fail / major-defect caps."
+    },
+    "raw_weighted_score": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 100.0
+    },
+    "hard_fail_triggered": {
+      "type": "boolean"
+    },
+    "hard_fail_reasons": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "dimension_scores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "brand_logo_text",
+        "geometry_silhouette",
+        "color_material",
+        "detail_zone_ownership",
+        "temporal_stability"
+      ],
+      "properties": {
+        "brand_logo_text": { "$ref": "#/$defs/DimensionScore" },
+        "geometry_silhouette": { "$ref": "#/$defs/DimensionScore" },
+        "color_material": { "$ref": "#/$defs/DimensionScore" },
+        "detail_zone_ownership": { "$ref": "#/$defs/DimensionScore" },
+        "temporal_stability": { "$ref": "#/$defs/DimensionScore" }
+      }
+    },
+    "deterministic_metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tech_spec",
+        "ocr_results",
+        "color_metrics",
+        "geometry_metrics",
+        "temporal_metrics"
+      ],
+      "properties": {
+        "tech_spec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["width", "height", "duration_sec", "fps", "codec", "has_audio", "spec_passed", "issues"],
+          "properties": {
+            "width": { "type": "integer", "minimum": 0 },
+            "height": { "type": "integer", "minimum": 0 },
+            "duration_sec": { "type": "number", "minimum": 0 },
+            "fps": { "type": "number", "minimum": 0 },
+            "codec": { "type": "string" },
+            "has_audio": { "type": "boolean" },
+            "spec_passed": { "type": "boolean" },
+            "issues": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "ocr_results": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["engine", "frames_scanned", "expected_matches", "forbidden_hits", "hallucinated_overlay_hits", "ocr_score"],
+          "properties": {
+            "engine": { "type": "string", "enum": ["macos_vision", "tesseract", "mock_ocr", "none"] },
+            "frames_scanned": { "type": "integer", "minimum": 0 },
+            "expected_matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["text_id", "expected_text", "best_observed_text", "similarity", "matched", "worst_frame_index"],
+                "properties": {
+                  "text_id": { "type": "string", "pattern": "^txt_[a-z0-9_-]{1,48}$" },
+                  "expected_text": { "type": "string" },
+                  "best_observed_text": { "type": "string" },
+                  "similarity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                  "matched": { "type": "boolean" },
+                  "worst_frame_index": { "type": ["integer", "null"], "minimum": 0 }
+                }
+              }
+            },
+            "forbidden_hits": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["text", "frame_index", "timestamp_sec"],
+                "properties": {
+                  "text": { "type": "string" },
+                  "frame_index": { "type": "integer", "minimum": 0 },
+                  "timestamp_sec": { "type": "number", "minimum": 0 }
+                }
+              }
+            },
+            "hallucinated_overlay_hits": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["text", "frame_index", "timestamp_sec"],
+                "properties": {
+                  "text": { "type": "string" },
+                  "frame_index": { "type": "integer", "minimum": 0 },
+                  "timestamp_sec": { "type": "number", "minimum": 0 }
+                }
+              }
+            },
+            "ocr_score": { "type": "number", "minimum": 0.0, "maximum": 100.0 }
+          }
+        },
+        "color_metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["per_part_delta_e", "max_delta_e_00", "mean_delta_e_00", "color_passed"],
+          "properties": {
+            "per_part_delta_e": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["color_id", "part_name", "expected_hex", "observed_hex", "delta_e_00", "max_allowed", "passed"],
+                "properties": {
+                  "color_id": { "type": "string", "pattern": "^clr_[a-z0-9_-]{1,48}$" },
+                  "part_name": { "type": "string" },
+                  "expected_hex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+                  "observed_hex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+                  "delta_e_00": { "type": "number", "minimum": 0.0 },
+                  "max_allowed": { "type": "number", "exclusiveMinimum": 0.0 },
+                  "passed": { "type": "boolean" }
+                }
+              }
+            },
+            "max_delta_e_00": { "type": "number", "minimum": 0.0 },
+            "mean_delta_e_00": { "type": "number", "minimum": 0.0 },
+            "color_passed": { "type": "boolean" }
+          }
+        },
+        "geometry_metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["measured_aspect_ratios", "max_aspect_error_pct", "silhouette_iou", "geometry_passed"],
+          "properties": {
+            "measured_aspect_ratios": {
+              "type": "array",
+              "items": { "type": "number", "exclusiveMinimum": 0 }
+            },
+            "max_aspect_error_pct": { "type": "number", "minimum": 0.0 },
+            "silhouette_iou": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+            "geometry_passed": { "type": "boolean" }
+          }
+        },
+        "temporal_metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["frames_analyzed", "min_adjacent_ssim", "mean_adjacent_ssim", "flicker_spikes_sec", "temporal_passed"],
+          "properties": {
+            "frames_analyzed": { "type": "integer", "minimum": 0 },
+            "min_adjacent_ssim": { "type": ["number", "null"], "minimum": -1.0, "maximum": 1.0 },
+            "mean_adjacent_ssim": { "type": ["number", "null"], "minimum": -1.0, "maximum": 1.0 },
+            "flicker_spikes_sec": {
+              "type": "array",
+              "items": { "type": "number", "minimum": 0.0 }
+            },
+            "temporal_passed": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "vlm_audit": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["provider", "model", "rubric_version", "frames_inspected", "summary"],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["mock", "agent_native", "cangyuan", "tokensfactory", "yunwu", "minimax_cli", "skipped"]
+        },
+        "model": { "type": "string" },
+        "rubric_version": { "type": "string" },
+        "frames_inspected": { "type": "integer", "minimum": 0 },
+        "summary": { "type": "string" },
+        "raw_response_path": { "type": ["string", "null"] }
+      }
+    },
+    "sampled_frames": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["frame_index", "timestamp_sec", "file_path", "ocr_texts", "defect_ids"],
+        "properties": {
+          "frame_index": { "type": "integer", "minimum": 0 },
+          "timestamp_sec": { "type": "number", "minimum": 0.0 },
+          "file_path": { "type": "string", "minLength": 1 },
+          "contact_sheet_cell": { "type": ["integer", "null"], "minimum": 0 },
+          "ocr_texts": { "type": "array", "items": { "type": "string" } },
+          "delta_e_00": { "type": ["number", "null"], "minimum": 0.0 },
+          "ssim_from_prev": { "type": ["number", "null"], "minimum": -1.0, "maximum": 1.0 },
+          "defect_ids": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^def_[a-z0-9_-]{1,48}$" }
+          }
+        }
+      }
+    },
+    "defects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Defect"
+      }
+    },
+    "defect_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["critical", "major", "minor", "total"],
+      "properties": {
+        "critical": { "type": "integer", "minimum": 0 },
+        "major": { "type": "integer", "minimum": 0 },
+        "minor": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "audit_cost_cny": {
+      "type": "number",
+      "minimum": 0.0
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "DimensionScore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["score", "weight", "weighted_contribution", "notes"],
+      "properties": {
+        "score": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+        "weight": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "weighted_contribution": { "type": "number", "minimum": 0.0, "maximum": 100.0 },
+        "notes": { "type": "string" }
+      }
+    },
+    "DefectCategory": {
+      "type": "string",
+      "enum": [
+        "LOGO_GARBLE",
+        "BRAND_TEXT_CORRUPTION",
+        "FORBIDDEN_TEXT",
+        "HALLUCINATED_OVERLAY_TEXT",
+        "SHAPE_MUTATION",
+        "ASPECT_DISTORTION",
+        "COLOR_SHIFT",
+        "MATERIAL_DRIFT",
+        "STRUCTURAL_HALLUCINATION",
+        "MISSING_COMPONENT",
+        "TRIM_HARDWARE_MISMATCH",
+        "FRONT_BACK_INVERSION",
+        "ZONE_VIOLATION",
+        "TEMPORAL_FLICKER",
+        "SCALE_INCONSISTENCY",
+        "TECHNICAL_SPEC_VIOLATION"
+      ]
+    },
+    "Severity": {
+      "type": "string",
+      "enum": ["critical", "major", "minor"]
+    },
+    "RepairLevel": {
+      "type": "string",
+      "enum": [
+        "L1_PROMPT_PATCH",
+        "L2_KEYFRAME_REANCHOR",
+        "L3_TEMPORAL_ANCHOR_TIGHTEN",
+        "L4_PROVIDER_STRATEGY_SWITCH",
+        "L5_HYBRID_COMPOSITE_OR_SPLIT"
+      ]
+    },
+    "Defect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "defect_id",
+        "category",
+        "severity",
+        "hard_fail",
+        "source",
+        "timestamp_sec",
+        "frame_index",
+        "bbox_norm",
+        "evidence_frame_path",
+        "reference_asset_id",
+        "expected",
+        "observed",
+        "root_cause_hypothesis",
+        "recommended_repair_level",
+        "confidence"
+      ],
+      "properties": {
+        "defect_id": {
+          "type": "string",
+          "pattern": "^def_[a-z0-9_-]{1,48}$"
+        },
+        "category": { "$ref": "#/$defs/DefectCategory" },
+        "severity": { "$ref": "#/$defs/Severity" },
+        "hard_fail": { "type": "boolean" },
+        "source": {
+          "type": "string",
+          "enum": ["deterministic_ocr", "deterministic_cv", "deterministic_spec", "vlm", "hybrid"]
+        },
+        "timestamp_sec": { "type": "number", "minimum": 0.0 },
+        "frame_index": { "type": "integer", "minimum": 0 },
+        "bbox_norm": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+              "description": "Normalized [x, y, width, height] bounding box on the evidence frame."
+            },
+            { "type": "null" }
+          ]
+        },
+        "evidence_frame_path": { "type": ["string", "null"] },
+        "reference_asset_id": {
+          "oneOf": [
+            { "type": "string", "pattern": "^asset_[a-z0-9_-]{1,48}$" },
+            { "type": "null" }
+          ]
+        },
+        "expected": { "type": "string", "minLength": 1 },
+        "observed": { "type": "string", "minLength": 1 },
+        "root_cause_hypothesis": { "type": "string", "minLength": 1 },
+        "recommended_repair_level": { "$ref": "#/$defs/RepairLevel" },
+        "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      }
+    }
+  }
+}

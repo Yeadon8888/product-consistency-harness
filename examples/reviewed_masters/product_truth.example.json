@@ -1,0 +1,41 @@
+{
+  "photo_roles": {
+    "flat_front.png": "front",
+    "flat_back.png": "back",
+    "flat_side.png": "side_left",
+    "worn_front.png": "in_use",
+    "worn_back.png": "in_use",
+    "worn_three_quarter.png": "three_quarter"
+  },
+  "required_views": ["front", "back", "side_left", "in_use", "three_quarter"],
+  "identity_reference": "worn_front.png",
+  "rigidity": "flexible",
+  "visible_brand": false,
+  "structure": [
+    {
+      "feature_id": "feat_arm_openings",
+      "name": "Arm openings",
+      "zone": "sides",
+      "count": 2,
+      "description": "Two unobstructed arm openings remain distinct from the side seams.",
+      "required_visibility_views": ["front", "side_left", "three_quarter"],
+      "is_hard_fail": true
+    },
+    {
+      "feature_id": "feat_pocket",
+      "name": "Patch pocket",
+      "zone": "front left",
+      "count": 1,
+      "description": "Single square patch pocket on the wearer's left front panel.",
+      "required_visibility_views": ["front"],
+      "is_hard_fail": true
+    }
+  ],
+  "zone_ownership": {
+    "front_only": ["patch pocket"],
+    "back_only": ["ventilated yoke"],
+    "prohibited_bleed_rules": ["On return to front view the pocket must reappear and the back yoke must disappear."]
+  },
+  "trim_color_lock": {"zipper pull": "the same navy as the binding"},
+  "forbidden": ["closed armholes", "second pocket", "invented text or logo"]
+}

@@ -1,0 +1,359 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://consistency-harness.local/schemas/shot_plan.schema.json",
+  "title": "ShotPlan",
+  "description": "Consistency-aware decomposition of a user script into atomic shots with risk tiers, generation strategies, exact reference bindings, keyframe specs, invariant-locked prompts, and upfront cost estimates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "plan_id",
+    "product_id",
+    "bible_manifest_sha256",
+    "created_at",
+    "global_spec",
+    "methodology_refs",
+    "shots",
+    "cost_estimate"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^plan_[a-zA-Z0-9_-]{3,63}$"
+    },
+    "product_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$"
+    },
+    "bible_manifest_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Links this ShotPlan strictly to a specific ProductBible.canonical_pack.manifest_sha256."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source_script": {
+      "type": "string",
+      "description": "Original user video script text."
+    },
+    "global_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aspect_ratio",
+        "resolution",
+        "fps",
+        "target_total_duration_sec",
+        "target_consistency_score",
+        "negative_constraints",
+        "audio_strategy",
+        "subtitle_strategy"
+      ],
+      "properties": {
+        "aspect_ratio": {
+          "type": "string",
+          "enum": ["9:16", "16:9", "1:1", "4:5", "3:4"]
+        },
+        "resolution": {
+          "type": "string",
+          "enum": ["480p", "720p", "768p", "960p", "1080p", "4k"]
+        },
+        "fps": {
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 60,
+          "default": 24
+        },
+        "target_total_duration_sec": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 180
+        },
+        "target_consistency_score": {
+          "type": "number",
+          "minimum": 80.0,
+          "maximum": 100.0,
+          "default": 99.0
+        },
+        "style_guide": { "type": "string" },
+        "negative_constraints": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "audio_strategy": {
+          "type": "string",
+          "enum": ["native", "external_tts", "bgm_only", "silent"]
+        },
+        "subtitle_strategy": {
+          "type": "string",
+          "enum": ["post_render_local", "none"],
+          "description": "AI video models must never bake subtitles; subtitles are always rendered deterministically post-generation or omitted."
+        }
+      }
+    },
+    "methodology_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule_id", "summary", "applied_to_shots"],
+        "properties": {
+          "rule_id": { "type": "string", "minLength": 2, "maxLength": 40 },
+          "summary": { "type": "string", "minLength": 3, "maxLength": 300 },
+          "applied_to_shots": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/ShotId" }
+          }
+        }
+      }
+    },
+    "shots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/ShotSpec"
+      }
+    },
+    "cost_estimate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "keyframe_cny",
+        "video_cny",
+        "vlm_audit_cny",
+        "total_cny",
+        "budget_cap_cny",
+        "within_budget"
+      ],
+      "properties": {
+        "keyframe_cny": { "type": "number", "minimum": 0 },
+        "video_cny": { "type": "number", "minimum": 0 },
+        "vlm_audit_cny": { "type": "number", "minimum": 0 },
+        "total_cny": { "type": "number", "minimum": 0 },
+        "budget_cap_cny": { "type": "number", "minimum": 0 },
+        "within_budget": { "type": "boolean" }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "ShotId": {
+      "type": "string",
+      "pattern": "^shot_[0-9]{2,3}(_[a-z0-9]+)?$"
+    },
+    "AssetId": {
+      "type": "string",
+      "pattern": "^asset_[a-z0-9_-]{1,48}$"
+    },
+    "ViewRole": {
+      "type": "string",
+      "enum": [
+        "front",
+        "back",
+        "side_left",
+        "side_right",
+        "three_quarter",
+        "top",
+        "bottom",
+        "detail",
+        "logo_closeup",
+        "packaging",
+        "in_use",
+        "canonical_sheet",
+        "alpha_cutout"
+      ]
+    },
+    "RiskTier": {
+      "type": "string",
+      "enum": ["L1_LOW", "L2_MEDIUM", "L3_HIGH"]
+    },
+    "ShotStrategy": {
+      "type": "string",
+      "enum": [
+        "static_packshot_motion",
+        "first_last_frame_lock",
+        "keyframe_i2v",
+        "multi_ref_r2v",
+        "motion_transfer",
+        "hybrid_composite"
+      ]
+    },
+    "ProviderName": {
+      "type": "string",
+      "enum": [
+        "mock",
+        "cangyuan",
+        "autodl",
+        "hypit",
+        "tokensfactory",
+        "yunwu",
+        "bltcy",
+        "minimax_cli",
+        "local_composite"
+      ]
+    },
+    "CameraMotion": {
+      "type": "string",
+      "enum": [
+        "static",
+        "micro_push",
+        "slow_pan",
+        "slow_tilt",
+        "controlled_orbit",
+        "handheld_mild",
+        "dynamic_tracking"
+      ]
+    },
+    "RepairLevel": {
+      "type": "string",
+      "enum": [
+        "L1_PROMPT_PATCH",
+        "L2_KEYFRAME_REANCHOR",
+        "L3_TEMPORAL_ANCHOR_TIGHTEN",
+        "L4_PROVIDER_STRATEGY_SWITCH",
+        "L5_HYBRID_COMPOSITE_OR_SPLIT"
+      ]
+    },
+    "RefBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot_index", "asset_id", "role_in_prompt", "purpose"],
+      "properties": {
+        "slot_index": { "type": "integer", "minimum": 1, "maximum": 30 },
+        "asset_id": { "$ref": "#/$defs/AssetId" },
+        "role_in_prompt": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "purpose": {
+          "type": "string",
+          "enum": ["primary_product", "multi_angle_lock", "logo_lock", "first_frame", "last_frame", "scene_style", "alpha_overlay"]
+        }
+      }
+    },
+    "ShotSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shot_id",
+        "sequence_index",
+        "scene_title",
+        "script_segment",
+        "duration_sec",
+        "risk_tier",
+        "shot_strategy",
+        "provider",
+        "model",
+        "camera_motion",
+        "motion_amplitude",
+        "product_screen_coverage_pct",
+        "required_views",
+        "ref_bindings",
+        "keyframe_spec",
+        "video_prompt",
+        "audit_overrides",
+        "fallback_escalation_order"
+      ],
+      "properties": {
+        "shot_id": { "$ref": "#/$defs/ShotId" },
+        "sequence_index": { "type": "integer", "minimum": 1 },
+        "scene_title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "script_segment": { "type": "string", "minLength": 1 },
+        "voiceover_text": { "type": ["string", "null"] },
+        "post_subtitle_text": { "type": ["string", "null"] },
+        "duration_sec": { "type": "number", "minimum": 1.0, "maximum": 30.0 },
+        "risk_tier": { "$ref": "#/$defs/RiskTier" },
+        "shot_strategy": { "$ref": "#/$defs/ShotStrategy" },
+        "provider": { "$ref": "#/$defs/ProviderName" },
+        "model": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "camera_motion": { "$ref": "#/$defs/CameraMotion" },
+        "motion_amplitude": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "product_screen_coverage_pct": {
+          "type": "number",
+          "minimum": 5.0,
+          "maximum": 100.0,
+          "description": "Target percentage of frame area occupied by the product; larger coverage improves logo OCR fidelity."
+        },
+        "required_views": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ViewRole" }
+        },
+        "ref_bindings": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/RefBinding" }
+        },
+        "keyframe_spec": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "required",
+            "generate_end_frame",
+            "start_keyframe_prompt",
+            "end_keyframe_prompt",
+            "keyframe_provider",
+            "keyframe_model",
+            "min_keyframe_score"
+          ],
+          "properties": {
+            "required": { "type": "boolean" },
+            "generate_end_frame": { "type": "boolean" },
+            "start_keyframe_prompt": { "type": ["string", "null"] },
+            "end_keyframe_prompt": { "type": ["string", "null"] },
+            "keyframe_provider": { "$ref": "#/$defs/ProviderName" },
+            "keyframe_model": { "type": "string", "minLength": 1, "maxLength": 80 },
+            "min_keyframe_score": {
+              "type": "number",
+              "minimum": 80.0,
+              "maximum": 100.0,
+              "default": 99.0
+            }
+          }
+        },
+        "video_prompt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["positive_prompt", "invariant_lock_suffix", "negative_prompt"],
+          "properties": {
+            "positive_prompt": { "type": "string", "minLength": 1 },
+            "invariant_lock_suffix": { "type": "string" },
+            "negative_prompt": { "type": "string" }
+          }
+        },
+        "audit_overrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min_score", "active_text_ids", "active_color_ids", "active_feature_ids", "sample_fps"],
+          "properties": {
+            "min_score": { "type": "number", "minimum": 80.0, "maximum": 100.0, "default": 99.0 },
+            "active_text_ids": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^txt_[a-z0-9_-]{1,48}$" }
+            },
+            "active_color_ids": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^clr_[a-z0-9_-]{1,48}$" }
+            },
+            "active_feature_ids": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^feat_[a-z0-9_-]{1,48}$" }
+            },
+            "sample_fps": { "type": "number", "exclusiveMinimum": 0, "maximum": 30.0, "default": 2.0 }
+          }
+        },
+        "fallback_escalation_order": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/RepairLevel" }
+        }
+      }
+    }
+  }
+}

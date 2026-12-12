@@ -1,0 +1,434 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://consistency-harness.local/schemas/product_bible.schema.json",
+  "title": "ProductBible",
+  "description": "Single-source immutable truth pack defining product visual assets, extracted invariants, zone ownership, and Gate G1 readiness for 99% product consistency.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "product_id",
+    "product_name",
+    "brand_name",
+    "category",
+    "created_at",
+    "updated_at",
+    "assets",
+    "canonical_pack",
+    "invariants",
+    "user_requirements",
+    "gate_g1_status"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "Semantic version of the ProductBible schema (e.g. 1.0.0)."
+    },
+    "product_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$",
+      "description": "Stable lowercase slug identifying this product SKU."
+    },
+    "product_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "brand_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Product category (e.g. skincare_bottle, beverage_can, apparel, electronics, pet_care)."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "assets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/ProductAsset"
+      }
+    },
+    "canonical_pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hero_front_asset_id",
+        "multi_view_sheet_asset_id",
+        "alpha_cutout_asset_id",
+        "logo_closeup_asset_id",
+        "manifest_sha256"
+      ],
+      "properties": {
+        "hero_front_asset_id": {
+          "$ref": "#/$defs/AssetId"
+        },
+        "multi_view_sheet_asset_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/AssetId" },
+            { "type": "null" }
+          ]
+        },
+        "alpha_cutout_asset_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/AssetId" },
+            { "type": "null" }
+          ]
+        },
+        "logo_closeup_asset_id": {
+          "oneOf": [
+            { "$ref": "#/$defs/AssetId" },
+            { "type": "null" }
+          ]
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hash over ordered asset digests and invariants; invalidates stale downstream plans."
+        }
+      }
+    },
+    "invariants": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "must_preserve_text",
+        "forbidden_text",
+        "color_palette",
+        "geometry",
+        "structural_features",
+        "zone_ownership",
+        "prohibited_drifts"
+      ],
+      "properties": {
+        "must_preserve_text": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextInvariant"
+          }
+        },
+        "forbidden_text": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "uniqueItems": true,
+          "description": "Competitor strings, AI watermarks, or banned phrases that trigger immediate hard-fail if OCR detects them."
+        },
+        "color_palette": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ColorInvariant"
+          }
+        },
+        "geometry": {
+          "$ref": "#/$defs/GeometryInvariant"
+        },
+        "structural_features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StructuralFeature"
+          }
+        },
+        "zone_ownership": {
+          "$ref": "#/$defs/ZoneOwnership"
+        },
+        "prohibited_drifts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 240
+          }
+        }
+      }
+    },
+    "user_requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_platform",
+        "target_aspect_ratio",
+        "target_consistency_score",
+        "creative_constraints",
+        "compliance_rules"
+      ],
+      "properties": {
+        "target_platform": {
+          "type": "string",
+          "enum": ["douyin", "xiaohongshu", "tiktok", "youtube_shorts", "instagram_reels", "ecommerce_detail", "generic"]
+        },
+        "target_aspect_ratio": {
+          "type": "string",
+          "enum": ["9:16", "16:9", "1:1", "4:5", "3:4"]
+        },
+        "target_consistency_score": {
+          "type": "number",
+          "minimum": 80.0,
+          "maximum": 100.0,
+          "default": 99.0
+        },
+        "creative_constraints": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "compliance_rules": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "gate_g1_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "checked_at", "blocking_issues"],
+      "properties": {
+        "passed": { "type": "boolean" },
+        "checked_at": { "type": "string", "format": "date-time" },
+        "blocking_issues": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "AssetId": {
+      "type": "string",
+      "pattern": "^asset_[a-z0-9_-]{1,48}$"
+    },
+    "ViewRole": {
+      "type": "string",
+      "enum": [
+        "front",
+        "back",
+        "side_left",
+        "side_right",
+        "three_quarter",
+        "top",
+        "bottom",
+        "detail",
+        "logo_closeup",
+        "packaging",
+        "in_use",
+        "canonical_sheet",
+        "alpha_cutout"
+      ]
+    },
+    "ProductAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asset_id",
+        "role",
+        "file_path",
+        "sha256",
+        "width",
+        "height",
+        "aspect_ratio",
+        "has_alpha",
+        "is_canonical_generated"
+      ],
+      "properties": {
+        "asset_id": { "$ref": "#/$defs/AssetId" },
+        "role": { "$ref": "#/$defs/ViewRole" },
+        "file_path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "width": { "type": "integer", "minimum": 16 },
+        "height": { "type": "integer", "minimum": 16 },
+        "aspect_ratio": { "type": "number", "exclusiveMinimum": 0 },
+        "has_alpha": { "type": "boolean" },
+        "is_canonical_generated": { "type": "boolean" },
+        "notes": { "type": "string" }
+      }
+    },
+    "TextInvariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text_id",
+        "exact_text",
+        "zone",
+        "case_sensitive",
+        "min_ocr_similarity",
+        "is_hard_fail"
+      ],
+      "properties": {
+        "text_id": {
+          "type": "string",
+          "pattern": "^txt_[a-z0-9_-]{1,48}$"
+        },
+        "exact_text": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "zone": {
+          "type": "string",
+          "enum": ["front_top", "front_center", "front_bottom", "back", "side", "cap", "packaging", "label_any"]
+        },
+        "case_sensitive": { "type": "boolean", "default": true },
+        "font_style": { "type": "string" },
+        "color_hex": {
+          "type": ["string", "null"],
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "min_ocr_similarity": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.0,
+          "default": 0.95
+        },
+        "is_hard_fail": { "type": "boolean", "default": true }
+      }
+    },
+    "ColorInvariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "color_id",
+        "part_name",
+        "hex",
+        "lab",
+        "finish",
+        "max_delta_e_00",
+        "is_hard_fail"
+      ],
+      "properties": {
+        "color_id": {
+          "type": "string",
+          "pattern": "^clr_[a-z0-9_-]{1,48}$"
+        },
+        "part_name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "hex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "lab": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "number" },
+          "description": "CIELAB [L*, a*, b*] color coordinates (D65 illuminant)."
+        },
+        "pantone": { "type": ["string", "null"] },
+        "finish": {
+          "type": "string",
+          "enum": ["matte", "glossy", "satin", "metallic", "transparent", "translucent", "fabric", "sheer", "textured"]
+        },
+        "max_delta_e_00": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 30.0,
+          "default": 6.0
+        },
+        "is_hard_fail": { "type": "boolean", "default": true }
+      }
+    },
+    "GeometryInvariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rigidity",
+        "canonical_aspect_ratios",
+        "aspect_tolerance_pct",
+        "silhouette_iou_min"
+      ],
+      "properties": {
+        "rigidity": {
+          "type": "string",
+          "enum": ["rigid", "semi_rigid", "flexible", "liquid_container"]
+        },
+        "canonical_aspect_ratios": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "front": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+            "back": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+            "side": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+            "top": { "type": ["number", "null"], "exclusiveMinimum": 0 }
+          }
+        },
+        "aspect_tolerance_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 40.0,
+          "default": 8.0
+        },
+        "silhouette_iou_min": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.0,
+          "default": 0.90
+        },
+        "physical_dimensions_mm": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "width": { "type": "number", "exclusiveMinimum": 0 },
+            "height": { "type": "number", "exclusiveMinimum": 0 },
+            "depth": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
+      }
+    },
+    "StructuralFeature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feature_id",
+        "name",
+        "zone",
+        "count",
+        "description",
+        "required_visibility_views",
+        "is_hard_fail"
+      ],
+      "properties": {
+        "feature_id": {
+          "type": "string",
+          "pattern": "^feat_[a-z0-9_-]{1,48}$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "zone": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "count": { "type": "integer", "minimum": 1 },
+        "description": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "required_visibility_views": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ViewRole" }
+        },
+        "is_hard_fail": { "type": "boolean", "default": true }
+      }
+    },
+    "ZoneOwnership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "front_only",
+        "back_only",
+        "side_only",
+        "prohibited_bleed_rules"
+      ],
+      "properties": {
+        "front_only": { "type": "array", "items": { "type": "string" } },
+        "back_only": { "type": "array", "items": { "type": "string" } },
+        "side_only": { "type": "array", "items": { "type": "string" } },
+        "top_only": { "type": "array", "items": { "type": "string" } },
+        "bottom_only": { "type": "array", "items": { "type": "string" } },
+        "prohibited_bleed_rules": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
