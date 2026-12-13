@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
-from consistency_harness.config import BudgetExceededError
+from consistency_harness.config import BaseStackSpec, BudgetExceededError
 from .review import checked_report
 from consistency_harness.inspector.scorer import ConsistencyInspector
 from consistency_harness.inspector.vlm_auditor import VLMProviderLike
@@ -228,6 +228,7 @@ def run_keyframe_gate(
     shot: ShotSpec,
     global_spec: GlobalShotSpec,
     image_provider: ImageProvider,
+    base_stack: BaseStackSpec | None = None,
     inspector: ConsistencyInspector,
     vlm_provider: VLMProviderLike = None,
     out_dir: Path | str,
@@ -326,7 +327,7 @@ def run_keyframe_gate(
                 )
                 if image_provider.provider_name == ProviderName.CANGYUAN:
                     from ..providers.cangyuan import estimate_cangyuan_image_cost_cny
-                    est_kf_cost = estimate_cangyuan_image_cost_cny(shot.keyframe_spec.keyframe_model)
+                    est_kf_cost = estimate_cangyuan_image_cost_cny(shot.keyframe_spec.keyframe_model, base_stack)
                 if check_budget_fn is not None and est_kf_cost > 0.0:
                     try:
                         check_budget_fn(est_kf_cost)

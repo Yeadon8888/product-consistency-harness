@@ -398,6 +398,7 @@ class HarnessPipeline:
             aspect_ratio=aspect_ratio,
             budget_cap_cny=run_config.budget.max_total_spend_cny,
             provider_override=provider_override,
+            base_stack=run_config.base_stack,
             fast_mode=run_config.fast_mode,
             methodology_store=self.methodology_store,
             output_path=out_run_dir / "shot_plan.json",
@@ -436,6 +437,7 @@ class HarnessPipeline:
             assembly=None,
             metadata={
                 "provider": norm_provider,
+                "model_route": shot_plan.metadata["model_route"],
                 "fast_mode": run_config.fast_mode,
                 "allow_extra_providers": run_config.allow_extra_providers,
                 "autodl_workflow": run_config.autodl.active_workflow_id,
@@ -503,12 +505,28 @@ class HarnessPipeline:
             cfg.budget.require_live_allowed(ProviderName.AUTODL)
         return self._produce(root, bible, plan, state, cfg, review)
 
+    @staticmethod
+    def _verify_route(plan: ShotPlan, state: IterationState, config: HarnessConfig) -> None:
+        expected = plan.metadata.get("model_route")
+        if not expected and not state.metadata.get("model_route"):
+            if config.base_stack.profile_name != "standard":
+                raise ValueError("Legacy run has no routing record. Replan to change profiles.")
+            return
+        actual = config.base_stack.route_summary(config.fast_mode)
+        if actual != expected or state.metadata.get("model_route") != expected:
+            raise ValueError("Model profile, endpoint or pricing changed. Restore the planned profile or start a new run.")
+        if config.budget.allow_live_apis:
+            config.require_channel_access()
+
     def _produce(
         self, out_run_dir: Path, bible: ProductBible, shot_plan: ShotPlan,
         iteration_state: IterationState, run_config: HarnessConfig,
         review: AuditReport | None = None,
     ) -> RunResult:
         verify_sources(bible, shot_plan)
+        self._verify_route(shot_plan, iteration_state, run_config)
+        if issues := shot_plan.metadata.get("route_issues"):
+            raise ValueError(f"Selected profile cannot run these shots: {issues}")
         norm_provider = iteration_state.metadata["provider"]
         max_iterations = iteration_state.config.max_iterations_per_shot
         target_score = iteration_state.config.target_score
@@ -699,6 +717,7 @@ class HarnessPipeline:
             }
         )
 
+        self._verify_route(shot_plan, iteration_state, run_config)
         stored_scenarios = iteration_state.metadata.get("defect_scenarios")
         defect_map = stored_scenarios if isinstance(stored_scenarios, dict) else None
         registry = self._build_run_registry(run_config, target_run_dir, defect_map)

@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from consistency_harness.config import BaseStackSpec
 from consistency_harness.models import (
     CameraMotion,
     ProviderName,
@@ -255,12 +256,14 @@ class MethodologyStore:
         *,
         provider_override: ProviderName | str | None = None,
         fast_mode: bool = False,
+        base_stack: BaseStackSpec | None = None,
     ) -> StrategyRecommendation:
         """Select optimal consistency-first strategy, provider/model, and motion budget."""
         tier = RiskTier(risk_tier)
         shot_kind = (shot_type or "").lower()
         applied: list[str] = ["METH-02", "METH-03", "METH-04", "METH-05"]
-        autodl_wf = "minimax_h3_zm_u08" if fast_mode else "minimax_h3_zm_u24"
+        spec = base_stack or BaseStackSpec.load()
+        autodl_wf = spec.workflow(fast_mode)
 
         is_packshot_like = any(
             kw in shot_kind
@@ -380,7 +383,7 @@ class MethodologyStore:
                 applied.append("METH-06")
 
         kf_provider = ProviderName.CANGYUAN
-        kf_model = "gpt-image-2.6-sunburst"
+        kf_model = spec.cangyuan_image_default_model
 
         if provider_override is not None:
             override = ProviderName(provider_override)
@@ -403,12 +406,12 @@ class MethodologyStore:
                 provider = ProviderName.AUTODL
                 model = autodl_wf
                 kf_provider = ProviderName.CANGYUAN
-                kf_model = "gpt-image-2.6-sunburst"
+                kf_model = spec.cangyuan_image_default_model
             elif override == ProviderName.CANGYUAN:
                 provider = ProviderName.AUTODL
                 model = autodl_wf
                 kf_provider = ProviderName.CANGYUAN
-                kf_model = "gpt-image-2.6-sunburst"
+                kf_model = spec.cangyuan_image_default_model
             elif override == ProviderName.BLTCY:
                 provider = ProviderName.BLTCY
                 model = "veo3.1-components"

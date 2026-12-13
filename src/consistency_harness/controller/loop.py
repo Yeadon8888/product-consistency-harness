@@ -23,7 +23,7 @@ from typing import Callable
 
 from consistency_harness.bible.masters import verify_sources
 from consistency_harness.controller.review import pause_review, checked_report
-from consistency_harness.planner.shot_planner import video_bindings
+from consistency_harness.planner.shot_planner import validate_video_route, video_prompt_for_shot
 from consistency_harness.config import BudgetExceededError, HarnessConfig
 from consistency_harness.controller.keyframe_gate import (
     resolve_reference_paths,
@@ -65,8 +65,6 @@ _VIDEO_PER_SEC_EST_CNY: dict[str, float] = {
     "mock-video-v1-first-last": 0.0,
     "ffmpeg-packshot-kenburns-v1": 0.0,
     "ffmpeg-hybrid-alpha-composite-v1": 0.0,
-    "minimax_h3_zm_u24": 0.05,
-    "minimax_h3_zm_u08": 0.05,
     "minimax-H3-first-last": 0.13,
     "minimax-H3-fast": 0.13,
     "minimax-H3": 0.13,
@@ -100,7 +98,12 @@ class ShotLoopResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def _estimate_video_cost_cny(shot: ShotSpec) -> float:
+def _estimate_video_cost_cny(shot: ShotSpec, config: HarnessConfig, plan: ShotPlan) -> float:
+    if shot.provider == ProviderName.AUTODL:
+        from ..providers.autodl import estimate_autodl_video_cost_cny
+        return estimate_autodl_video_cost_cny(
+            shot.duration_sec, plan.global_spec.resolution.value, base_stack=config.base_stack,
+        )
     if shot.provider in (ProviderName.MOCK, ProviderName.LOCAL_COMPOSITE):
         return 0.0
     if shot.model in _VIDEO_FLAT_EST_CNY:
@@ -187,21 +190,11 @@ def _resolve_first_frame_for_local_composite(
     return None
 
 
-def _video_prompt(shot: ShotSpec) -> str:
-    prompt = shot.video_prompt.full_positive_prompt()
-    if shot.provider != ProviderName.AUTODL:
-        return prompt
-    # Recompute at submission too. L2/L4 repairs can change the reference list.
-    if prompt.startswith("REFERENCE BINDINGS: ") and ". SCENE: " in prompt:
-        prompt = "SCENE: " + prompt.partition(". SCENE: ")[2]
-    return f"REFERENCE BINDINGS: {video_bindings(shot.ref_bindings, shot.provider)}. {prompt}"
-
-
 def preflight_autodl(
     bible: ProductBible, shot: ShotSpec, plan: ShotPlan, registry: ProviderRegistry | None = None,
 ) -> None:
     """Use the real adapter validator with placeholders before any image spend or upload."""
-    from ..providers.autodl import AutoDLVideoProvider, build_autodl_video_payload
+    from ..providers.autodl import AutoDLVideoProvider
 
     missing = [v.value for v in shot.required_views if not bible.assets_by_role(v)]
     if missing:
@@ -210,18 +203,10 @@ def preflight_autodl(
     if registry:
         provider = registry.get_video_provider(ProviderName.AUTODL)
         if isinstance(provider, AutoDLVideoProvider):
+            registry.config.require_channel_access("video")
             if not registry.config.autodl.configured or provider.asset_host is None:
                 raise ValueError("AutoDL requires credentials and a configured image staging host before keyframes.")
-    build_autodl_video_payload(VideoGenRequest(
-        prompt=_video_prompt(shot), negative_prompt=shot.video_prompt.negative_prompt,
-        model=shot.model, strategy=shot.shot_strategy, output_path=Path("preflight.mp4"),
-        duration_sec=shot.duration_sec, resolution=plan.global_spec.resolution.value,
-        aspect_ratio=plan.global_spec.aspect_ratio.value,
-        reference_image_urls=[f"https://example.invalid/ref-{i}" for i in range(len(refs)+1)],
-        last_frame_path=Path("unsupported.png") if (
-            shot.keyframe_spec.generate_end_frame or shot.shot_strategy == ShotStrategy.FIRST_LAST_FRAME_LOCK
-        ) else None,
-    ), base_stack=registry.config.base_stack if registry else None)
+    validate_video_route(shot, plan.global_spec, len(refs), registry.config.base_stack if registry else None)
 
 
 def run_shot_loop(
@@ -375,6 +360,8 @@ def run_shot_loop(
                 strategy_override=strategy_override if is_first_loop_step else None,
                 provider_override=provider_override if is_first_loop_step else None,
                 methodology_store=methodology_store,
+                base_stack=config.base_stack,
+                fast_mode=config.fast_mode,
             )
 
             # L5 rotation split escape hatch: hand split sub-shots back to pipeline orchestrator
@@ -416,6 +403,8 @@ def run_shot_loop(
 
         kf_cost_this_attempt = context["keyframe_cost"] if resumed_video else 0.0
         if working_shot.provider == ProviderName.AUTODL and not resumed_video:
+            if working_shot.model != config.autodl.active_workflow_id:
+                raise ValueError("Shot workflow differs from the active profile. Replan before generation.")
             config.budget.require_live_allowed(working_shot.provider)
             if not start_kf_path:
                 needs_kf_regen = True
@@ -452,6 +441,7 @@ def run_shot_loop(
                     shot=working_shot,
                     global_spec=shot_plan.global_spec,
                     image_provider=kf_provider,
+                    base_stack=config.base_stack,
                     inspector=inspector,
                     vlm_provider=kf_vlm,
                     out_dir=cand_dir / "keyframes",
@@ -508,7 +498,7 @@ def run_shot_loop(
             video_cost = context["video_cost"]
         else:
             # Stage 4: Pre-Video Budget Check & Video Generation
-            est_video_cost = _estimate_video_cost_cny(working_shot)
+            est_video_cost = _estimate_video_cost_cny(working_shot, config, shot_plan)
             if est_video_cost > 0.0:
                 try:
                     _check_budget(est_video_cost)
@@ -549,7 +539,7 @@ def run_shot_loop(
 
             vid_out_path = cand_dir / f"{candidate_id}.mp4"
             vid_req = VideoGenRequest(
-                prompt=_video_prompt(working_shot),
+                prompt=video_prompt_for_shot(working_shot),
                 output_path=vid_out_path,
                 model=working_shot.model,
                 negative_prompt=working_shot.video_prompt.negative_prompt,
@@ -642,7 +632,7 @@ def run_shot_loop(
             start_keyframe_path=str(start_kf_path) if start_kf_path else None,
             end_keyframe_path=str(end_kf_path) if end_kf_path else None,
             video_path=str(video_path),
-            prompt_snapshot=_video_prompt(working_shot),
+            prompt_snapshot=video_prompt_for_shot(working_shot),
             repair_applied=repair_action,
             audit_id=audit_report.audit_id,
             audit_report_path=str(cand_dir / "audit_report.json"),

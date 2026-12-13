@@ -9,7 +9,7 @@
 - Local-only `Hypit` assembly (`hypit_composer.py` zero HypiHub + FFmpeg deterministic fallback)
 - Agent-native VLM hook (`inspect --vlm-mode agent-native` -> `NEEDS_AGENT_VLM_REVIEW`)
   & `apply-verdict` (non-overridable deterministic Hard-Fail Veto <= 85.0!)
-- CLI (`doctor --strict-base-stack`, `plan --fast`, `assemble-hypit`) & Web Studio `fast_mode`
+- CLI (`doctor --strict-base-stack`, `plan --fast`, `assemble-hypit`) & read-only dashboard
 
 ZERO paid live network calls — all HTTP/subprocess transports are strictly mocked!
 """
@@ -1059,7 +1059,7 @@ def test_agent_native_inspect_and_apply_verdict_enforces_hard_fail_veto(
 # ---------------------------------------------------------------------------
 
 
-def test_cli_fast_mode_policy_guards_and_web_fast_mode(
+def test_cli_fast_mode_policy_guards_and_read_only_dashboard(
     synthetic_product_assets_dir: Path,
     sample_product_bible: ProductBible,
     tmp_path: Path,
@@ -1123,41 +1123,19 @@ def test_cli_fast_mode_policy_guards_and_web_fast_mode(
     assert doc_payload["base_stack"]["hypihub_zero_routing_verified"] is True
     assert doc_payload["auto_routing"]["vlm"] == "agent_native"
 
-    # 4. Web Studio `POST /api/runs` exposes `fast_mode` toggle & blocks `hypihub` / unauthorized extras (403)
-    app = create_app(runs_dir=tmp_path / "web_runs")
-    client = TestClient(app)
-    assert 'id="inputFastMode"' in client.get("/").text
-
-    front_bytes = (synthetic_product_assets_dir / "front.png").read_bytes()
-
-    r_hypi = client.post(
-        "/api/runs",
-        files=[("files", ("front.png", front_bytes, "image/png"))],
-        data={
-            "brand": "FLOWFIELD",
-            "product_name": "LUMIERE",
-            "script_text": script_file.read_text(encoding="utf-8"),
-            "provider": "hypihub",
-            "dry_run": "true",
-        },
-    )
-    assert r_hypi.status_code == 403
-
-    r_fast_dry = client.post(
-        "/api/runs",
-        files=[("files", ("front.png", front_bytes, "image/png"))],
-        data={
-            "brand": "FLOWFIELD",
-            "product_name": "LUMIERE",
-            "script_text": script_file.read_text(encoding="utf-8"),
-            "provider": "auto",
-            "dry_run": "true",
-            "fast_mode": "true",
-        },
-    )
-    assert r_fast_dry.status_code == 200, r_fast_dry.text
-    fast_detail = r_fast_dry.json()
-    assert fast_detail["shot_plan"]["shots"][0]["provider"] == "autodl"
+    # Agent controls the model. The dashboard only observes the recorded workflow.
+    root = tmp_path / "dashboard_runs"
+    client = TestClient(create_app(runs_dir=root))
+    assert 'id="inputFastMode"' not in client.get("/").text
+    assert client.post("/api/runs", data={"provider": "hypihub"}).status_code == 405
+    result = runner.invoke(cli, [
+        "run", "--assets", str(synthetic_product_assets_dir), "--script", str(script_file),
+        "--brand", "FLOWFIELD", "--product-name", "LUMIERE", "--out", str(root / "fast"),
+        "--provider", "auto", "--dry-run", "--fast",
+    ])
+    assert result.exit_code == 0, result.output
+    fast_detail = client.get("/api/runs/fast").json()
+    assert fast_detail["progress"]["fast_mode"]
     assert fast_detail["shot_plan"]["shots"][0]["model"] == "minimax_h3_zm_u08"
     assert fast_detail["iteration_state"]["budget"]["spent_cny"] == 0.0
 

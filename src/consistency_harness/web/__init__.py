@@ -1,5 +1,5 @@
-"""Stage 7 Local Interactive Harness Studio Web UI (FastAPI)."""
+"""Read-only local dashboard for agent-produced run artifacts."""
 
-from consistency_harness.web.app import IterateShotRequest, create_app
+from consistency_harness.web.app import create_app
 
-__all__ = ["IterateShotRequest", "create_app"]
+__all__ = ["create_app"]

@@ -10,7 +10,7 @@ Commands:
 - `iterate`: Stage 6 surgical per-shot self-iteration & automatic `audit_report.html` refresh
 - `assemble-hypit`: Stage 7 local-only Hypit SVML/SVS/SVRun assembly (NO HypiHub!) + FFmpeg fallback
 - `report`: Generate/refresh `audit_report.html` and print terminal consistency summary
-- `ui`: Launch the local FastAPI interactive Harness Studio Web UI
+- dashboard / ui: Serve the read-only local run dashboard
 """
 
 from __future__ import annotations
@@ -78,9 +78,10 @@ def collect_doctor_report(
     runs_dir: Path | None = None,
     *,
     strict_base_stack: bool = False,
+    model_profile: str | None = None,
 ) -> dict[str, Any]:
     """Build a strictly secret-free host diagnostics payload shared by CLI and Web UI."""
-    config = HarnessConfig.load(runs_dir=runs_dir)
+    config = _load_config(runs_dir=runs_dir, model_profile=model_profile)
     registry = ProviderRegistry(config)
     base = registry.doctor(strict_base_stack=strict_base_stack)
 
@@ -138,6 +139,11 @@ def _load_shot_plan_file(path: Path) -> ShotPlan:
     return ShotPlan.model_validate(data)
 
 
+def _print_route_issues(plan: ShotPlan) -> None:
+    for shot_id, issue in plan.metadata.get("route_issues", {}).items():
+        click.echo(f"Blocked {shot_id} — {issue}")
+
+
 def _print_run_terminal_summary(run_dir: Path, html_path: Path) -> None:
     bundle = load_run_bundle(run_dir)
     state = bundle.iteration_state
@@ -152,6 +158,10 @@ def _print_run_terminal_summary(run_dir: Path, html_path: Path) -> None:
     click.echo(f"Product Consistency Harness Report — {title}")
     click.echo("=" * 72)
 
+    if bundle.shot_plan and (route := bundle.shot_plan.metadata.get("model_route")):
+        click.echo(f"Profile      : {route['profile']} · {route['image']} / {route['video']} / {route['vision_api']}")
+        click.echo(f"Est. Cost    : ¥{bundle.shot_plan.cost_estimate.total_cny:.4f}")
+        _print_route_issues(bundle.shot_plan)
     if state is not None:
         if pending := state.metadata.get("pending_review"):
             bundle_dir = Path(pending["path"]).parent
@@ -202,7 +212,76 @@ def cli() -> None:
     """99% Product Consistency Video Generation, Inspection & Self-Iteration Harness."""
 
 
+def _load_config(**kwargs: Any) -> HarnessConfig:
+    try:
+        return HarnessConfig.load(**kwargs)
+    except (OSError, ValueError, PermissionError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+def _profile_option(command):
+    return click.option("--profile", "model_profile", help="Named model profile from the local catalog.")(command)
+
+
+@cli.command("models")
+@click.option("--json", "as_json", is_flag=True, help="Machine-readable routes, limits and estimates.")
+def models_cmd(as_json: bool) -> None:
+    """List the available image, video and API review routes without calling providers."""
+    cfg = _load_config()
+    profiles = []
+    for name in cfg.profile_names:
+        route = _load_config(model_profile=name, fast_mode=False)
+        spec = route.base_stack
+        if as_json:
+            profiles.append({
+                **spec.route_summary(), "fast_video": spec.autodl_fast_workflow_id or None,
+                "image_max_refs": spec.cangyuan_image_default_max_refs,
+                "video_max_refs": spec.autodl_max_ref_images,
+                "video_max_seconds": spec.autodl_max_duration_sec,
+                "resolutions": spec.autodl_allowed_resolutions,
+                "image_cny": spec.cangyuan_image_default_cost_cny,
+                "video_cny_per_sec": spec.autodl_pricing_cny_per_sec,
+                "vision_cny": spec.vision_cost_cny,
+                "credentials_present": {
+                    "image": route.cangyuan.image_configured, "video": route.autodl.configured,
+                    "vision": route.cangyuan.vlm_configured, "staging": route.r2.configured,
+                },
+            })
+            continue
+        names = spec.channel_names
+        marker = "*" if name == cfg.base_stack.profile_name else " "
+        click.echo(f"{marker} {name}   image={names['image']}/{spec.cangyuan_image_default_model}   "
+                   f"video={names['video']}/{spec.autodl_default_workflow_id}   "
+                   f"fast={spec.autodl_fast_workflow_id or 'unavailable'}   "
+                   f"vision-api={names['vision']}/{spec.cangyuan_vlm_default_model}")
+
+    if as_json:
+        click.echo(json.dumps({"default": cfg.base_stack.profile_name, "profiles": profiles}, ensure_ascii=False))
+
+
+@cli.command("status")
+@click.option("--run-dir", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--json", "as_json", is_flag=True, help="Machine-readable handoff for the host agent.")
+def status_cmd(run_dir: Path, as_json: bool) -> None:
+    """Read the persisted state and next agent action without spending or mutating anything."""
+    from .reporting.progress import progress
+
+    bundle = load_run_bundle(run_dir, include_candidates=False)
+    state = bundle.iteration_state
+    if not state:
+        raise click.ClickException("No readable iteration_state.json in this run.")
+    data = {"run_id": state.run_id, "status": state.status.value, **progress(bundle)}
+    if data["review"]:
+        data["review"]["report"] = state.metadata["pending_review"].get("path")
+    if as_json:
+        click.echo(json.dumps(data, ensure_ascii=False))
+    else:
+        click.echo(f"{state.run_id} · {state.status.value} · {data['passed_shots']}/{data['shot_count']} "
+                   f"· ¥{data['spent_cny']:.4f} · {data['next_action']}")
+
+
 @cli.command("doctor")
+@_profile_option
 @click.option("--json", "as_json", is_flag=True, default=False, help="Emit diagnostics as JSON.")
 @click.option(
     "--strict-base-stack",
@@ -216,9 +295,9 @@ def cli() -> None:
     default=None,
     help="Override runs directory path for status display.",
 )
-def doctor_cmd(as_json: bool, strict_base_stack: bool, runs_dir: Path | None) -> None:
+def doctor_cmd(model_profile: str | None, as_json: bool, strict_base_stack: bool, runs_dir: Path | None) -> None:
     """Check local binaries, Python stack, base-stack policy, and provider key presence (secret-free)."""
-    report = collect_doctor_report(runs_dir=runs_dir, strict_base_stack=strict_base_stack)
+    report = collect_doctor_report(runs_dir=runs_dir, strict_base_stack=strict_base_stack, model_profile=model_profile)
     if as_json:
         click.echo(json.dumps(report, ensure_ascii=False, indent=2))
         if strict_base_stack and not report.get("strict_base_stack_passed", False):
@@ -226,6 +305,7 @@ def doctor_cmd(as_json: bool, strict_base_stack: bool, runs_dir: Path | None) ->
         return
 
     bs = report.get("base_stack") or {}
+    click.echo(f"Model profile      : {report['model_route']['profile']}")
     click.echo(f"Product Consistency Harness v{report['harness_version']} — Host Doctor")
     click.echo("-" * 68)
     click.echo(
@@ -418,6 +498,7 @@ def init_bible_cmd(
 
 
 @cli.command("plan")
+@_profile_option
 @click.option(
     "--bible",
     "bible_path",
@@ -463,7 +544,7 @@ def init_bible_cmd(
     "fast_mode",
     is_flag=True,
     default=False,
-    help="高速版: route AutoDL video shots to minimax_h3_zm_u08 instead of default minimax_h3_zm_u24.",
+    help="Use the selected profile’s fast video workflow.",
 )
 @click.option(
     "--allow-extra-providers",
@@ -473,6 +554,7 @@ def init_bible_cmd(
 )
 @click.option("--max-spend-cny", default=30.0, show_default=True, type=float)
 def plan_cmd(
+    model_profile: str | None,
     bible_path: Path,
     script_path: Path,
     out_path: Path,
@@ -486,7 +568,8 @@ def plan_cmd(
 ) -> None:
     """Stage 2: Compile Product Bible + script into a consistency-aware ShotPlan."""
     try:
-        cfg = HarnessConfig.load(
+        cfg = _load_config(
+            model_profile=model_profile,
             fast_mode=fast_mode,
             allow_extra_providers=allow_extra_providers,
         )
@@ -510,6 +593,7 @@ def plan_cmd(
             budget_cap_cny=max_spend_cny,
             provider_override=provider_override,
             fast_mode=fast_mode,
+            base_stack=cfg.base_stack,
             output_path=out_path,
         )
     except (OSError, ValueError, HypiHubForbiddenError, UnauthorizedProviderError) as exc:
@@ -518,7 +602,7 @@ def plan_cmd(
     click.echo(f"Plan ID      : {plan.plan_id}")
     click.echo(f"Shots        : {len(plan.shots)} ({plan.global_spec.target_total_duration_sec:.1f}s total)")
     click.echo(
-        f"AutoDL Mode  : {'高速版 (minimax_h3_zm_u08)' if fast_mode else '标准版 (minimax_h3_zm_u24)'}"
+        f"Profile      : {cfg.base_stack.profile_name} · {cfg.autodl.active_workflow_id}"
     )
     click.echo(
         f"Est. Cost    : ¥{plan.cost_estimate.total_cny:.2f} / ¥{plan.cost_estimate.budget_cap_cny:.2f} "
@@ -532,10 +616,12 @@ def plan_cmd(
             f"  {s.shot_id} | {s.duration_sec:>4.1f}s | {s.risk_tier.value:<9} | "
             f"{s.shot_strategy.value:<22} | {s.provider.value}/{s.model}"
         )
+    _print_route_issues(plan)
     click.echo(f"Saved Plan   : {out_path.resolve()}")
 
 
 @cli.command("run")
+@_profile_option
 @click.option(
     "--assets",
     required=True,
@@ -582,7 +668,7 @@ def plan_cmd(
     "fast_mode",
     is_flag=True,
     default=False,
-    help="高速版: use AutoDL minimax_h3_zm_u08 instead of default minimax_h3_zm_u24.",
+    help="Use the selected profile’s fast video workflow.",
 )
 @click.option(
     "--allow-extra-providers",
@@ -618,6 +704,7 @@ def plan_cmd(
     type=click.Choice([r.value for r in AspectRatio]),
 )
 def run_cmd(
+    model_profile: str | None,
     assets: Path,
     script_path: Path,
     product_name: str,
@@ -642,7 +729,8 @@ def run_cmd(
     script_text = script_path.read_text(encoding="utf-8")
     defect_scenarios = parse_defect_scenarios(defect_scenarios_raw)
 
-    config = HarnessConfig.load(
+    config = _load_config(
+        model_profile=model_profile,
         allow_live_apis=live,
         dry_run=dry_run,
         max_total_spend_cny=max_spend_cny,
@@ -695,6 +783,7 @@ def run_cmd(
 
 
 @cli.command("inspect")
+@_profile_option
 @click.option(
     "--bible",
     "bible_path",
@@ -729,7 +818,7 @@ def run_cmd(
 @click.option(
     "--vlm-mode",
     default=None,
-    type=click.Choice(["agent-native", "cangyuan", "mock", "none"]),
+    type=click.Choice(["agent-native", "profile-api", "cangyuan", "mock", "none"]),
     help="VLM inspection mode (`agent-native` runs Layer A+B and emits NEEDS_AGENT_VLM_REVIEW bundle).",
 )
 @click.option(
@@ -747,6 +836,7 @@ def run_cmd(
 )
 @click.option("--live", is_flag=True, default=False, help="Authorize paid live VLM provider.")
 def inspect_cmd(
+    model_profile: str | None,
     bible_path: Path,
     video_path: Path,
     out_path: Path,
@@ -768,11 +858,14 @@ def inspect_cmd(
             shot_spec = plan.get_shot(shot_id) if shot_id else plan.shots[0]
 
         effective_vlm = (vlm_mode or vlm_provider or "none").strip().lower()
+        if effective_vlm == "profile-api":
+            effective_vlm = "cangyuan"
         agent_native_mode = effective_vlm in {"agent-native", "agent_native"}
 
         vlm = None
         if effective_vlm != "none" and not agent_native_mode:
-            cfg = HarnessConfig.load(
+            cfg = _load_config(
+                model_profile=model_profile,
                 allow_live_apis=live,
                 allow_extra_providers=allow_extra_providers,
             )
@@ -995,14 +1088,18 @@ def assemble_hypit_cmd(
 
 
 @cli.command("resume")
+@_profile_option
 @click.option("--run-dir", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--live", is_flag=True, help="Authorize additional paid calls for this invocation.")
-def resume_cmd(run_dir: Path, live: bool) -> None:
+@click.option("--allow-extra-providers", is_flag=True, help="Authorize the selected external channel for this session.")
+def resume_cmd(model_profile: str | None, run_dir: Path, live: bool, allow_extra_providers: bool) -> None:
     """Continue from the exact audited media after apply-verdict."""
     from consistency_harness.controller.pipeline import HarnessPipeline
 
     try:
-        result = HarnessPipeline(config=HarnessConfig.load(allow_live_apis=live)).resume(run_dir)
+        result = HarnessPipeline(config=_load_config(
+            model_profile=model_profile, allow_live_apis=live, allow_extra_providers=allow_extra_providers,
+        )).resume(run_dir)
     except (OSError, ValueError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
     html = generate_html_report(run_dir, iteration_state=result.iteration_state,
@@ -1011,6 +1108,7 @@ def resume_cmd(run_dir: Path, live: bool) -> None:
 
 
 @cli.command("iterate")
+@_profile_option
 @click.option(
     "--run-dir",
     required=True,
@@ -1039,7 +1137,7 @@ def resume_cmd(run_dir: Path, live: bool) -> None:
 )
 @click.option("--max-extra-iterations", default=2, show_default=True, type=int)
 @click.option("--live", is_flag=True, default=False, help="Authorize paid live API providers.")
-@click.option("--fast", "fast_mode", is_flag=True, default=False, help="高速版 (minimax_h3_zm_u08).")
+@click.option("--fast", "fast_mode", is_flag=True, default=False, help="Use the selected profile’s fast video workflow.")
 @click.option(
     "--allow-extra-providers",
     is_flag=True,
@@ -1047,6 +1145,7 @@ def resume_cmd(run_dir: Path, live: bool) -> None:
     help="Authorize non-base-stack third-party providers for this session.",
 )
 def iterate_cmd(
+    model_profile: str | None,
     run_dir: Path,
     shot_id: str,
     force_level: str | None,
@@ -1061,7 +1160,8 @@ def iterate_cmd(
     """Stage 6: Surgically re-iterate a single shot and refresh audit_report.html."""
     from consistency_harness.controller.pipeline import HarnessPipeline
 
-    config = HarnessConfig.load(
+    config = _load_config(
+        model_profile=model_profile,
         allow_live_apis=live,
         fast_mode=fast_mode,
         allow_extra_providers=allow_extra_providers,
@@ -1141,7 +1241,7 @@ def report_cmd(run_dir: Path, out_path: Path | None, no_embed_images: bool) -> N
     _print_run_terminal_summary(run_dir, html_path)
 
 
-@cli.command("ui")
+@cli.command("dashboard")
 @click.option("--host", default="127.0.0.1", show_default=True, type=str)
 @click.option("--port", default=8765, show_default=True, type=int)
 @click.option(
@@ -1151,14 +1251,17 @@ def report_cmd(run_dir: Path, out_path: Path | None, no_embed_images: bool) -> N
     help="Directory storing Harness run workspaces.",
 )
 def ui_cmd(host: str, port: int, runs_dir: Path | None) -> None:
-    """Launch the local FastAPI interactive Harness Studio Web UI."""
+    """Show the read-only dashboard for runs produced by the agent."""
     import uvicorn
 
     from consistency_harness.web.app import create_app
 
     app = create_app(runs_dir=runs_dir)
-    click.echo(f"Launching Consistency Harness Studio at http://{host}:{port}")
+    click.echo(f"Launching read-only Consistency Dashboard at http://{host}:{port}")
     uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+cli.add_command(ui_cmd, "ui")
 
 
 def main() -> None:

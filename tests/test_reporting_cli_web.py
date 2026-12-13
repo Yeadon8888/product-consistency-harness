@@ -1,7 +1,7 @@
 """End-to-end & security verification tests for Builder E:
 - `reporting/html_report.py` (dashboard, diffs, ΔE00 chips, sparklines, escalation, XSS safety)
 - `cli.py` & `__main__.py` (all commands: doctor, init-bible, plan, inspect, run, iterate, report)
-- `web/app.py` + static UI (FastAPI TestClient, multipart upload, self-healing, iterate, path-traversal guard)
+- `web/app.py` + static UI (FastAPI TestClient, agent output, read-only dashboard, path-traversal guard)
 """
 
 from __future__ import annotations
@@ -589,16 +589,16 @@ def test_cli_blocks_live_provider_without_flag(
 
 
 # ---------------------------------------------------------------------------
-# 3. FastAPI Web Studio & Security Tests (`TestClient`)
+# 3. Read-only dashboard and artifact tests (`TestClient`)
 # ---------------------------------------------------------------------------
 
 
-def test_web_app_e2e_upload_self_heal_iterate_and_path_traversal(
+def test_dashboard_observes_agent_repairs_and_rejects_writes(
     synthetic_product_assets_dir: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """FastAPI TestClient verifies studio UI, doctor/methodology, multipart run, iterate & path traversal defense."""
+    """FastAPI reads the results of CLI jobs. Only the agent can start or retry a shot."""
     canary_secret = "sk-test-83a60b8390"
     monkeypatch.setenv("TOKENSFACTORY_API_KEY", canary_secret)
 
@@ -606,10 +606,12 @@ def test_web_app_e2e_upload_self_heal_iterate_and_path_traversal(
     app = create_app(runs_dir=runs_root)
     client = TestClient(app)
 
-    # 1. Static Studio UI
+    # 1. Read-only dashboard
     r_index = client.get("/")
     assert r_index.status_code == 200
-    assert "Consistency Harness Studio" in r_index.text
+    assert "商品一致性看板" in r_index.text
+    assert "<form" not in r_index.text and "<input" not in r_index.text
+    assert all(not ({"POST", "PUT", "DELETE", "PATCH"} & getattr(r, "methods", set())) for r in app.routes)
     assert client.get("/static/styles.css").status_code == 200
     assert client.get("/static/app.js").status_code == 200
 
@@ -628,44 +630,22 @@ def test_web_app_e2e_upload_self_heal_iterate_and_path_traversal(
     assert meth_json["rule_count"] >= 10
     assert any(rule["rule_id"] == "METH-01" for rule in meth_json["rules"])
 
-    # 4. Live API safety guard rejects paid provider without live_confirmed=true
-    front_bytes = (synthetic_product_assets_dir / "front.png").read_bytes()
-    logo_bytes = (synthetic_product_assets_dir / "logo_closeup.png").read_bytes()
-    r_live_blocked = client.post(
-        "/api/runs",
-        files=[("files", ("front.png", front_bytes, "image/png"))],
-        data={
-            "brand": "FLOWFIELD",
-            "product_name": "LUMIERE",
-            "script_text": SHORT_SCRIPT_ZH,
-            "provider": "tokensfactory",
-            "live_confirmed": "false",
-        },
-    )
-    assert r_live_blocked.status_code == 403
-
-    # 5. Multipart upload + Mock self-healing run
-    r_create = client.post(
-        "/api/runs",
-        files=[
-            ("files", ("front.png", front_bytes, "image/png")),
-            ("files", ("logo_closeup.png", logo_bytes, "image/png")),
-        ],
-        data={
-            "view_roles": json.dumps(["front", "logo_closeup"]),
-            "brand": "FLOWFIELD",
-            "product_name": "LUMIERE",
-            "must_preserve_text": "FLOWFIELD, LUMIERE",
-            "script_text": SHORT_SCRIPT_ZH,
-            "provider": "mock",
-            "target_score": "99.0",
-            "max_iterations": "5",
-            "defect_scenarios": json.dumps({"shot_01": "logo_garble"}),
-        },
-    )
-    assert r_create.status_code == 200, r_create.text
-    created = r_create.json()
-    run_id = created["run_id"]
+    # The host agent starts a run and owns the retry loop, including defect recovery.
+    assert client.post("/api/runs", data={"live_confirmed": "true"}).status_code == 405
+    script = tmp_path / "agent.md"
+    script.write_text(SHORT_SCRIPT_ZH)
+    run_id = "agent_test"
+    runner = CliRunner()
+    result = runner.invoke(cli, [
+        "run", "--assets", str(synthetic_product_assets_dir), "--script", str(script),
+        "--brand", "FLOWFIELD", "--product-name", "LUMIERE", "--out", str(runs_root / run_id),
+        "--provider", "mock", "--defect-scenario", "shot_01=logo_garble",
+        "--must-text", "FLOWFIELD", "--must-text", "LUMIERE",
+    ])
+    assert result.exit_code == 0, result.output
+    created = client.get(f"/api/runs/{run_id}").json()
+    assert created["progress"]["repairs"] >= 1
+    assert created["progress"]["next_action"] == "verify_delivery"
     assert created["passed"] is True
     assert created["status"] == "PASSED"
     assert created["overall_score"] >= 99.0
@@ -716,18 +696,18 @@ def test_web_app_e2e_upload_self_heal_iterate_and_path_traversal(
     r_bad_run = client.get("/api/runs/%2e%2e")
     assert r_bad_run.status_code in (400, 403, 404)
 
-    # 8. Surgical Re-Iterate Endpoint (`POST /api/runs/{run_id}/shots/{shot_id}/iterate`)
+    # The dashboard cannot change a run. A later agent retry is visible on the next read.
     cands_before = len(created["iteration_state"]["shots"][0]["candidates"])
-    r_iter = client.post(
-        f"/api/runs/{run_id}/shots/shot_01/iterate",
-        json={
-            "force_repair_level": "L3_TEMPORAL_ANCHOR_TIGHTEN",
-            "prompt_override": "Surgical re-iterate studio lock [REPAIR_PATCH]",
-            "max_extra_iterations": 1,
-        },
-    )
-    assert r_iter.status_code == 200, r_iter.text
-    iter_data = r_iter.json()
+    state_file = runs_root / run_id / "iteration_state.json"
+    prior = state_file.read_bytes()
+    assert client.post(f"/api/runs/{run_id}/shots/shot_01/iterate").status_code in (404, 405)
+    assert state_file.read_bytes() == prior
+    retry = runner.invoke(cli, [
+        "iterate", "--run-dir", str(runs_root / run_id), "--shot", "shot_01",
+        "--force-level", "L3_TEMPORAL_ANCHOR_TIGHTEN", "--max-extra-iterations", "1",
+    ])
+    assert retry.exit_code == 0, retry.output
+    iter_data = client.get(f"/api/runs/{run_id}").json()
     assert len(iter_data["iteration_state"]["shots"][0]["candidates"]) > cands_before
     assert iter_data["status"] == "PASSED"
 
@@ -767,28 +747,31 @@ def test_cli_and_web_dry_run_and_404_handling(
     assert (cli_dry_dir / "shot_plan.json").is_file()
     assert (cli_dry_dir / "audit_report.html").is_file()
 
-    app = create_app(runs_dir=tmp_path / "web_dry_runs")
-    client = TestClient(app)
+    client = TestClient(create_app(runs_dir=tmp_path))
     assert client.get("/api/runs/run_nonexistent_999").status_code == 404
-
-    front_bytes = (synthetic_product_assets_dir / "front.png").read_bytes()
-    r_dry = client.post(
-        "/api/runs",
-        files=[("files", ("front.png", front_bytes, "image/png"))],
-        data={
-            "brand": "FLOWFIELD",
-            "product_name": "LUMIERE",
-            "script_text": SHORT_SCRIPT_ZH,
-            "provider": "tokensfactory",
-            "allow_extra_providers": "true",
-            "dry_run": "true",
-        },
-    )
-    assert r_dry.status_code == 200, r_dry.text
-    dry_payload = r_dry.json()
+    dry_payload = client.get("/api/runs/cli_dry_run").json()
     assert dry_payload["iteration_state"]["config"]["dry_run"] is True
     assert dry_payload["iteration_state"]["budget"]["spent_cny"] == 0.0
-    assert client.post(
-        f"/api/runs/{dry_payload['run_id']}/shots/shot_99/iterate",
-        json={"max_extra_iterations": 1},
-    ).status_code == 404
+    assert dry_payload["pipeline_stages"][-1]["status"] == "skipped"
+    status = runner.invoke(cli, ["status", "--run-dir", str(cli_dry_dir), "--json"])
+    assert status.exit_code == 0, status.output
+    assert json.loads(status.output)["next_action"] == dry_payload["progress"]["next_action"]
+    assert dry_payload["progress"]["dry_run"]
+    assert client.post("/api/runs/cli_dry_run/shots/shot_99/iterate").status_code == 404
+
+
+def test_dashboard_receipt_handoff_is_read_only(tmp_path, sample_iteration_state):
+    from consistency_harness.reporting.progress import progress
+
+    bundle = ReportBundle(run_dir=tmp_path, iteration_state=sample_iteration_state)
+    ledger = tmp_path / "receipts.json"
+    for status, action in (("pending", "reconcile_submission"), ("submission_unknown", "reconcile_submission"),
+                           ("accepted", "track_existing_task")):
+        content = json.dumps({"receipts": [{"state": status, "external_task_id": "task-fixture"}]})
+        ledger.write_text(content)
+        result = progress(bundle)
+        assert result["next_action"] == action
+        assert "task-fixture" not in json.dumps(result)
+        assert ledger.read_text() == content
+    ledger.write_text("{")
+    assert progress(bundle)["next_action"] == "reconcile_submission"

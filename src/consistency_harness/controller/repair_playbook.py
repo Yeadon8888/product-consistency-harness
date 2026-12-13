@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
+from consistency_harness.config import BaseStackSpec
 from consistency_harness.methodology import MethodologyStore, load_methodology
 from consistency_harness.models import (
     AuditOverrides,
@@ -617,8 +618,11 @@ def plan_repair(
     strategy_override: ShotStrategy | None = None,
     provider_override: ProviderName | str | None = None,
     methodology_store: MethodologyStore | None = None,
+    base_stack: BaseStackSpec | None = None,
+    fast_mode: bool = False,
 ) -> RepairPlan:
     """Compile a surgical `RepairPlan` (`RepairAction` + mutated `ShotSpec`) from audit defects."""
+    spec = base_stack or BaseStackSpec.load()
     store = methodology_store or load_methodology()
     repair_rules = store.get_rules_for_phase("repair")
     rule_ids = [r.rule_id for r in repair_rules] or ["METH-09", "METH-10"]
@@ -806,7 +810,7 @@ def plan_repair(
         elif old_provider in (ProviderName.AUTODL, ProviderName.CANGYUAN, ProviderName.LOCAL_COMPOSITE):
             # Stay strictly inside authorized base stack (AutoDL + Cangyuan fallback model!)
             new_provider = ProviderName.AUTODL
-            new_model = old_model if old_model in {"minimax_h3_zm_u24", "minimax_h3_zm_u08"} else "minimax_h3_zm_u24"
+            new_model = spec.workflow(fast_mode or old_model == spec.autodl_fast_workflow_id)
             if needs_multi_ref or old_strategy != ShotStrategy.MULTI_REF_R2V:
                 new_strategy = ShotStrategy.MULTI_REF_R2V
                 gen_end = False
@@ -868,11 +872,11 @@ def plan_repair(
             "generate_end_frame": gen_end,
         }
         if new_provider == ProviderName.AUTODL and updated.keyframe_spec.keyframe_provider == ProviderName.CANGYUAN:
-            if updated.keyframe_spec.keyframe_model != "gemini-nano-banana-3":
-                kf_updates["keyframe_model"] = "gemini-nano-banana-3"
+            if spec.image_fallback_enabled and updated.keyframe_spec.keyframe_model != spec.cangyuan_image_fallback_model:
+                kf_updates["keyframe_model"] = spec.cangyuan_image_fallback_model
                 patch_diff["keyframe_model"] = [
                     updated.keyframe_spec.keyframe_model,
-                    "gemini-nano-banana-3",
+                    spec.cangyuan_image_fallback_model,
                 ]
 
         updated = updated.model_copy(
@@ -887,7 +891,7 @@ def plan_repair(
                 ),
             }
         )
-        needs_kf_regen = gen_end
+        needs_kf_regen = gen_end or "keyframe_model" in kf_updates
         regenerate_end = gen_end
 
     else:  # RepairLevel.L5_HYBRID_COMPOSITE_OR_SPLIT
@@ -1013,8 +1017,8 @@ def plan_repair(
                 if updated.shot_strategy == ShotStrategy.HYBRID_COMPOSITE
                 else "ffmpeg-packshot-kenburns-v1"
             ),
-            ProviderName.AUTODL: "minimax_h3_zm_u24",
-            ProviderName.CANGYUAN: "minimax_h3_zm_u24",
+            ProviderName.AUTODL: spec.workflow(fast_mode),
+            ProviderName.CANGYUAN: spec.workflow(fast_mode),
             ProviderName.HYPIT: "ffmpeg-packshot-kenburns-v1",
             ProviderName.TOKENSFACTORY: "minimax-H3-first-last",
             ProviderName.BLTCY: "veo3.1-components",

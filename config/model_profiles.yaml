@@ -1,0 +1,10 @@
+# Profiles override only the stages listed here. Built-in IDs live in base_stack.yaml.
+# Keep account-specific channels in the ignored model_profiles.local.yaml.
+profiles:
+  standard: {}
+  layout:
+    image:
+      variant: fast_layout
+  alternate-image:
+    image:
+      variant: fallback

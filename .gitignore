@@ -61,3 +61,6 @@ Thumbs.db
 product_truth.json
 masters.lock.json
 masters.lock.tmp
+
+# Private model routing and account-specific endpoint names
+config/model_profiles.local.yaml

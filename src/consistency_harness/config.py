@@ -167,6 +167,38 @@ class BaseStackSpec(BaseModel):
     source_path: Path | None = None
     loaded_from_file: bool = False
 
+    profile_name: str = "standard"
+    profile_digest: str = ""
+    channel_names: dict[str, str] = Field(default_factory=lambda: {
+        "image": "cangyuan", "video": "autodl", "vision": "cangyuan",
+    })
+    external_stages: list[str] = Field(default_factory=list)
+    channel_auth: dict[str, str] = Field(default_factory=lambda: {
+        "image": "bearer", "vision": "bearer", "video": "raw",
+    })
+    image_fallback_enabled: bool = True
+    image_payload: str = "png"
+    vision_cost_cny: float = 0.03
+
+    def authorization(self, stage: str, key: str) -> str:
+        return f"Bearer {key}" if self.channel_auth[stage] == "bearer" else key
+
+    def workflow(self, fast: bool = False) -> str:
+        selected = self.autodl_fast_workflow_id if fast else self.autodl_default_workflow_id
+        if not selected:
+            raise ValueError("This profile has no fast workflow.")
+        return selected
+
+    def route_summary(self, fast: bool = False) -> dict[str, Any]:
+        return {
+            "profile": self.profile_name, "fingerprint": self.profile_digest,
+            "channels": dict(self.channel_names), "external_stages": list(self.external_stages),
+            "image": self.cangyuan_image_default_model,
+            "image_fallback": self.cangyuan_image_fallback_model if self.image_fallback_enabled else None,
+            "video": self.workflow(fast), "vision_api": self.cangyuan_vlm_default_model,
+            "vision_primary": "agent_native",
+        }
+
     # Policy guards
     forbid_hypihub: bool = True
     allow_extra_providers: bool = False
@@ -552,6 +584,7 @@ class CangyuanConfig(BaseModel):
 
     direct_base_url: str = "https://direct-api.cangyuansuanli.cn"
     cn_base_url: str = "https://ai.cangyuansuanli.cn"
+    vision_base_url: str | None = None
     image_api_key: SecretStr | None = None
     gpt_official_api_key: SecretStr | None = None
     vlm_api_key: SecretStr | None = None
@@ -827,6 +860,8 @@ class HarnessConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     paths: HarnessPaths
+    profile_names: list[str] = Field(default_factory=lambda: ["standard"])
+    channel_key_env: dict[str, str] = Field(default_factory=dict)
     base_stack: BaseStackSpec = Field(default_factory=BaseStackSpec.load)
     forbid_hypihub: bool = True
     allow_extra_providers: bool = False
@@ -840,6 +875,22 @@ class HarnessConfig(BaseModel):
     bltcy: BltcyConfig = Field(default_factory=BltcyConfig)
     r2: R2UploadConfig = Field(default_factory=R2UploadConfig)
     minimax_cli: MiniMaxCliConfig = Field(default_factory=MiniMaxCliConfig)
+
+    def require_channel_access(self, stage: str | None = None) -> None:
+        if self.base_stack.external_stages and not self.allow_extra_providers:
+            raise UnauthorizedProviderError(
+                "External channel selected. Review the dry-run and explicitly authorize "
+                "this session with --allow-extra-providers before live use."
+            )
+
+        if stage and stage in self.channel_key_env:
+            configured = {
+                "image": self.cangyuan.image_configured,
+                "video": self.autodl.configured,
+                "vision": self.cangyuan.vlm_configured,
+            }
+            if not configured[stage]:
+                raise ValueError(f"Missing {stage} channel credential: {self.channel_key_env[stage]}.")
 
     def check_hypihub_forbidden(
         self,
@@ -884,6 +935,7 @@ class HarnessConfig(BaseModel):
         env_file: Path | str | None = None,
         runs_dir: Path | str | None = None,
         base_stack_path: Path | str | None = None,
+        model_profile: str | None = None,
         include_fallback_env: bool = True,
         include_base_stack_credentials: bool = True,
         fallback_env_paths: tuple[Path, ...] = DEFAULT_FALLBACK_ENV_PATHS,
@@ -1119,7 +1171,7 @@ class HarnessConfig(BaseModel):
             allow_hybrid_composite_fallback=allow_hybrid_composite_fallback,
         )
 
-        return cls(
+        config = cls(
             paths=paths,
             base_stack=stack_spec,
             forbid_hypihub=resolved_forbid_hypihub,
@@ -1135,6 +1187,14 @@ class HarnessConfig(BaseModel):
             r2=r2_cfg,
             minimax_cli=MiniMaxCliConfig(),
         )
+
+        from .model_profiles import apply_profile
+
+        selected = model_profile or merged.get("HARNESS_MODEL_PROFILE") or "standard"
+        # An environment-wide legacy opt-in cannot authorize a new destination.
+        if allow_extra_providers is None and selected != "standard":
+            config.allow_extra_providers = False
+        return apply_profile(config, selected, merged)
 
     def provider_statuses(self) -> dict[str, ProviderStatus]:
         """Return secret-free status summary for base-stack and optional extra providers."""
@@ -1159,7 +1219,7 @@ class HarnessConfig(BaseModel):
             f"({'fast/高速版' if self.autodl.fast_mode else 'default'}; "
             "legacy AUTODL_WORKFLOW_ID ignored)."
         )
-        return {
+        statuses = {
             "mock": ProviderStatus(
                 name="mock",
                 configured=True,
@@ -1190,8 +1250,8 @@ class HarnessConfig(BaseModel):
                 else ["CANGYUAN_IMAGE_API_KEY"],
                 base_url=self.cangyuan.direct_base_url,
                 notes=(
-                    f"Base-stack image engine: default={self.base_stack.cangyuan_image_default_model}, "
-                    f"fallback={self.base_stack.cangyuan_image_fallback_model} (quality={self.base_stack.cangyuan_image_fallback_quality})."
+                    f"Image model={self.base_stack.cangyuan_image_default_model}, "
+                    f"fallback={self.base_stack.cangyuan_image_fallback_model if self.base_stack.image_fallback_enabled else 'disabled'}."
                 ),
             ),
             "cangyuan_vlm": ProviderStatus(
@@ -1205,7 +1265,7 @@ class HarnessConfig(BaseModel):
                 missing_env_keys=[]
                 if self.cangyuan.vlm_configured
                 else ["CANGYUAN_VLM_API_KEY or CANGYUAN_VISION_KEY"],
-                base_url=self.cangyuan.direct_base_url,
+                base_url=self.cangyuan.vision_base_url or self.cangyuan.direct_base_url,
                 notes=vlm_note,
             ),
             "autodl": ProviderStatus(
@@ -1262,6 +1322,13 @@ class HarnessConfig(BaseModel):
                 notes=extra_note,
             ),
         }
+        for stage, key in self.channel_key_env.items():
+            protocol = {"image": "cangyuan", "video": "autodl", "vision": "cangyuan_vlm"}[stage]
+            status = statuses[protocol]
+            status.present_env_keys = [key] if status.configured else []
+            status.missing_env_keys = [] if status.configured else [key]
+            status.notes = f"{stage} channel {self.base_stack.channel_names[stage]} (profile {self.base_stack.profile_name})."
+        return statuses
 
     def safe_summary_dict(self) -> dict[str, Any]:
         """Serialize non-secret runtime settings for logging/diagnostics."""

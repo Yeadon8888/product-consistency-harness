@@ -165,6 +165,11 @@ class ProviderRegistry:
                 return ProviderName.HYPIT.value
             return ProviderName.LOCAL_COMPOSITE.value
 
+        # Pin named profiles to their adapters even when an unrelated account is configured.
+        if self.config.base_stack.profile_name != "standard":
+            return {"image": ProviderName.CANGYUAN.value, "video": ProviderName.AUTODL.value,
+                    "vlm": VlmProviderName.AGENT_NATIVE.value}[kind]
+
         if kind == "image":
             if self.config.cangyuan.image_configured:
                 return ProviderName.CANGYUAN.value
@@ -338,7 +343,8 @@ class ProviderRegistry:
             "assembly": self.resolve_provider_name("assembly", "auto"),
             "autodl_workflow": self.config.autodl.active_workflow_id,
             "cangyuan_image_default": self.config.base_stack.cangyuan_image_default_model,
-            "cangyuan_image_fallback": self.config.base_stack.cangyuan_image_fallback_model,
+            "cangyuan_image_fallback": (self.config.base_stack.cangyuan_image_fallback_model
+                                         if self.config.base_stack.image_fallback_enabled else None),
         }
         ready_for_offline = bool(
             binaries["ffmpeg"]["available"] and binaries["ffprobe"]["available"]
@@ -346,7 +352,7 @@ class ProviderRegistry:
         base_live_ready = bool(
             self.config.cangyuan.image_configured and self.config.autodl.configured and self.config.r2.configured
         )
-        extra_live_ready = self.config.allow_extra_providers and any(
+        extra_live_ready = self.config.base_stack.profile_name == "standard" and self.config.allow_extra_providers and any(
             provider_statuses[k]["configured"]
             for k in ("tokensfactory", "bltcy", "minimax_cli")
             if k in provider_statuses
@@ -379,11 +385,17 @@ class ProviderRegistry:
             strict_issues.append("Hypit CLI binary not found on PATH.")
         if not hypit_skills:
             strict_issues.append("Hypit Agent Skill directory not found (~/.agents/skills/hypit or ~/.gemini/config/skills/hypit).")
-        if not cy_img_exists and not self.config.cangyuan.image_configured:
+        for stage, key in self.config.channel_key_env.items():
+            adapter = {"image": "cangyuan", "video": "autodl", "vision": "cangyuan_vlm"}[stage]
+            if not provider_statuses[adapter]["configured"]:
+                (strict_warnings if stage == "vision" else strict_issues).append(
+                    f"Missing {stage} channel credential: {key}."
+                )
+        if "image" not in self.config.channel_key_env and not cy_img_exists and not self.config.cangyuan.image_configured:
             strict_issues.append(f"Missing Cangyuan image credentials ({self.config.cangyuan.image_keys_file}).")
         if not cy_cred_exists:
             strict_warnings.append(f"Cangyuan credentials file absent ({self.config.cangyuan.credentials_file}).")
-        if not ad_cred_exists and not self.config.autodl.configured:
+        if "video" not in self.config.channel_key_env and not ad_cred_exists and not self.config.autodl.configured:
             strict_issues.append(f"Missing AutoDL credentials ({self.config.autodl.credentials_file}).")
         if not self.config.r2.configured:
             strict_warnings.append("AutoDL needs a configured staging host for local product references.")
@@ -435,6 +447,8 @@ class ProviderRegistry:
             "binaries": binaries,
             "providers": provider_statuses,
             "auto_routing": auto_routing,
+            "model_profiles": self.config.profile_names,
+            "model_route": self.config.base_stack.route_summary(self.config.fast_mode),
             "budget_guard": {
                 "allow_live_apis": self.config.budget.allow_live_apis,
                 "dry_run": self.config.budget.dry_run,

@@ -9,6 +9,19 @@ Turn raw product photos + a video script into **≥ 99.0% consistent** product v
 
 ---
 
+## Agent-owned execution
+
+The user provides intent, assets and a script in the conversation. The host agent owns the CLI and state transitions. Never send the user to a form, profile selector, upload page or retry button. The optional local dashboard only observes work. The host agent must be running to perform independent reviews and continue across pauses.
+
+1. Read `consistency-harness models --json`. Use the configured default unless the brief or verified limits call for another authorized profile. Keep the same product facts and approved references across all profiles. See [model profiles](../../docs/model_profiles.md).
+2. Run `run --provider auto --profile NAME --dry-run` with the supplied assets and script in a separate preview directory. Compare the estimate and limits to the brief. Resolve missing references from available approved materials. Ask in chat for genuinely missing inputs or required approvals. Never authorize a new channel or a paid generation implicitly.
+3. For an authorized job, keep its plan, profile, speed and receipts together under `runs/`. Inspect `status --run-dir DIR --json` at handoffs. Use `next_action` to continue.
+   - `monitor`, `track_existing_task` or `reconcile_submission` — check the running producer or its saved receipt. Never submit a second job to resolve uncertainty.
+   - `independent_review` — use the pending report directory and the QA router below. Send only the evidence and rubric to a fresh reviewer. Apply the independent verdict with `apply-verdict`. Once the action is `resume`, resume the same run with the recorded profile and current authorization. Repeat through the final audit.
+   - `inspect_failed_shots` or `inspect_final` — identify the blocking defects. Use targeted repair within the remaining approved budget. Preserve passing shots. A budget stop requires a new decision before further spend.
+   - `verify_delivery` — run `verify-delivery` and check its result before announcing delivery. Clearly label mock video and dry runs.
+4. Share the local dashboard link or report with the user. All production continues through the agent, including when the page is closed.
+
 ## Reviewed masters and pending audits
 
 If the assets include `product_truth.json`, require a joint visual review before recording `lock-masters`. Never auto-approve or re-lock changed files. Preserve the same identity image, view ownership and functional openings across keyframe, video and review. Follow [the review guide](../../docs/reviewed_masters.md). When `AWAITING_REVIEW`, use the pending audit directory, apply an independent verdict, then use `resume`. The 99-point target is an internal gate.

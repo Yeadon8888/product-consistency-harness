@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from consistency_harness.config import BaseStackSpec
 from consistency_harness.methodology import MethodologyStore, load_methodology
 from consistency_harness.models import (
     AspectRatio,
@@ -73,8 +74,6 @@ _KEYFRAME_UNIT_COST_CNY: dict[ProviderName, float] = {
 _VIDEO_PER_SEC_COST_CNY: dict[str, float] = {
     "mock-video-v1": 0.0,
     "ffmpeg-packshot-kenburns-v1": 0.0,
-    "minimax_h3_zm_u24": 0.05,
-    "minimax_h3_zm_u08": 0.05,
     "minimax-H3-first-last": 0.13,
     "minimax-H3-fast": 0.13,
     "minimax-H3": 0.13,
@@ -225,6 +224,35 @@ def video_bindings(bindings: list[RefBinding], provider: ProviderName) -> str:
     ])
 
 
+def video_prompt_for_shot(shot: ShotSpec) -> str:
+    prompt = shot.video_prompt.full_positive_prompt()
+    if shot.provider != ProviderName.AUTODL:
+        return prompt
+    # Recompute at submission too. L2/L4 repairs can change the reference list.
+    if prompt.startswith("REFERENCE BINDINGS: ") and ". SCENE: " in prompt:
+        prompt = "SCENE: " + prompt.partition(". SCENE: ")[2]
+    return f"REFERENCE BINDINGS: {video_bindings(shot.ref_bindings, shot.provider)}. {prompt}"
+
+
+def validate_video_route(
+    shot: ShotSpec, global_spec: GlobalShotSpec, ref_count: int, spec: BaseStackSpec | None,
+) -> None:
+    """Check the actual adapter contract offline, including the opening frame."""
+    from ..providers.autodl import build_autodl_video_payload
+    from ..providers.base import VideoGenRequest
+
+    build_autodl_video_payload(VideoGenRequest(
+        prompt=video_prompt_for_shot(shot), negative_prompt=shot.video_prompt.negative_prompt,
+        model=shot.model, strategy=shot.shot_strategy, output_path=Path("preflight.mp4"),
+        duration_sec=shot.duration_sec, resolution=global_spec.resolution.value,
+        aspect_ratio=global_spec.aspect_ratio.value,
+        reference_image_urls=[f"https://example.invalid/ref-{i}" for i in range(ref_count + 1)],
+        last_frame_path=Path("unsupported.png") if (
+            shot.keyframe_spec.generate_end_frame or shot.shot_strategy == ShotStrategy.FIRST_LAST_FRAME_LOCK
+        ) else None,
+    ), base_stack=spec)
+
+
 def _compile_invariant_lock_suffix(
     bible: ProductBible,
     required_views: list[ViewRole],
@@ -342,19 +370,14 @@ def _fallback_escalation_order(risk_tier: RiskTier) -> list[RepairLevel]:
     ]
 
 
-def _estimate_shot_cost(shot: ShotSpec, *, resolution: Resolution = Resolution.P768) -> tuple[float, float, float]:
+def _estimate_shot_cost(shot: ShotSpec, *, spec: BaseStackSpec, resolution: Resolution = Resolution.P768) -> tuple[float, float, float]:
     # Keyframe cost
     kf_count = 0
     if shot.keyframe_spec.required:
         kf_count = 2 if shot.keyframe_spec.generate_end_frame else 1
     if shot.keyframe_spec.keyframe_provider == ProviderName.CANGYUAN:
-        kf_model_low = shot.keyframe_spec.keyframe_model.lower()
-        if "nano-banana" in kf_model_low:
-            kf_unit = 0.075
-        elif kf_model_low.endswith("-2k") or kf_model_low.endswith("-4k"):
-            kf_unit = 0.20
-        else:
-            kf_unit = 0.015
+        from ..providers.cangyuan import estimate_cangyuan_image_cost_cny
+        kf_unit = estimate_cangyuan_image_cost_cny(shot.keyframe_spec.keyframe_model, spec)
     else:
         kf_unit = _KEYFRAME_UNIT_COST_CNY.get(shot.keyframe_spec.keyframe_provider, 0.25)
     kf_cny = round(kf_count * kf_unit, 4)
@@ -363,8 +386,8 @@ def _estimate_shot_cost(shot: ShotSpec, *, resolution: Resolution = Resolution.P
     if shot.provider in (ProviderName.MOCK, ProviderName.LOCAL_COMPOSITE, ProviderName.HYPIT):
         vid_cny = 0.0
     elif shot.provider == ProviderName.AUTODL:
-        rate = 0.04 if resolution == Resolution.P480 else 0.05
-        vid_cny = round(rate * shot.duration_sec, 4)
+        from ..providers.autodl import estimate_autodl_video_cost_cny
+        vid_cny = estimate_autodl_video_cost_cny(shot.duration_sec, resolution.value, base_stack=spec)
     elif shot.model in _VIDEO_FLAT_COST_CNY:
         vid_cny = _VIDEO_FLAT_COST_CNY[shot.model]
     else:
@@ -375,7 +398,7 @@ def _estimate_shot_cost(shot: ShotSpec, *, resolution: Resolution = Resolution.P
     if shot.provider == ProviderName.MOCK:
         vlm_cny = 0.0
     elif shot.provider in (ProviderName.AUTODL, ProviderName.CANGYUAN, ProviderName.LOCAL_COMPOSITE):
-        vlm_cny = 0.03
+        vlm_cny = spec.vision_cost_cny
     else:
         vlm_cny = _VLM_AUDIT_COST_PER_SHOT_CNY
     return (kf_cny, vid_cny, vlm_cny)
@@ -393,6 +416,7 @@ def plan_shots(
     provider_override: ProviderName | str | None = None,
     fast_mode: bool = False,
     methodology_store: MethodologyStore | None = None,
+    base_stack: BaseStackSpec | None = None,
     audio_strategy: AudioStrategy | str = AudioStrategy.EXTERNAL_TTS,
     subtitle_strategy: SubtitleStrategy | str = SubtitleStrategy.POST_RENDER_LOCAL,
     style_guide: str = "",
@@ -403,6 +427,7 @@ def plan_shots(
         issues = "; ".join(bible.gate_g1_status.blocking_issues) or "Gate G1 not passed"
         raise ValueError(f"Cannot plan shots before Gate G1 passes: {issues}")
 
+    spec = base_stack or BaseStackSpec.load()
     store = methodology_store or load_methodology()
     beats = parse_script(script_input, enforce_atomic_window=True)
 
@@ -432,6 +457,7 @@ def plan_shots(
             has_micro_text=beat.has_micro_text_focus,
             provider_override=provider_override,
             fast_mode=fast_mode,
+            base_stack=spec,
         )
 
         # Ensure required_views always has >=1 entry
@@ -514,7 +540,7 @@ def plan_shots(
         )
         shots.append(shot)
 
-        kf_cny, vid_cny, vlm_cny = _estimate_shot_cost(shot, resolution=resolved_res)
+        kf_cny, vid_cny, vlm_cny = _estimate_shot_cost(shot, spec=spec, resolution=resolved_res)
         total_kf_cny += kf_cny
         total_vid_cny += vid_cny
         total_vlm_cny += vlm_cny
@@ -584,7 +610,8 @@ def plan_shots(
             "methodology_loaded_from_file": store.loaded_from_file,
             "provider_override": str(provider_override) if provider_override else None,
             "fast_mode": bool(fast_mode),
-            "autodl_workflow": "minimax_h3_zm_u08" if fast_mode else "minimax_h3_zm_u24",
+            "autodl_workflow": spec.workflow(fast_mode),
+            "model_route": spec.route_summary(fast_mode),
             "shot_count": len(shots),
             "master_lock_sha256": bible.metadata.get("master_lock_sha256"),
             "missing_views": {
@@ -594,6 +621,24 @@ def plan_shots(
         },
     )
 
+    from ..providers.base import CapabilityMismatchError
+
+    issues = {}
+    for shot in shots:
+        if shot.provider != ProviderName.AUTODL:
+            continue
+        try:
+            validate_video_route(shot, plan.global_spec, len(shot.ref_bindings), spec)
+        except CapabilityMismatchError as exc:
+            issues[shot.shot_id] = str(exc)
+        if (shot.keyframe_spec.keyframe_provider == ProviderName.CANGYUAN
+                and len(shot.ref_bindings) > spec.cangyuan_image_default_max_refs):
+            issues[shot.shot_id] = (
+                f"{spec.cangyuan_image_default_model} supports at most "
+                f"{spec.cangyuan_image_default_max_refs} reference images, got {len(shot.ref_bindings)}. "
+                + issues.get(shot.shot_id, "")
+            ).strip()
+    plan.metadata["route_issues"] = issues
     validate_model(plan, schema_name="shot_plan")
 
     if output_path is not None:

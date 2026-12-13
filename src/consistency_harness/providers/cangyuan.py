@@ -113,9 +113,11 @@ def _resolve_size_ratio(request: ImageGenRequest) -> str:
 def estimate_cangyuan_image_cost_cny(model: str, base_stack: BaseStackSpec | None = None) -> float:
     spec = base_stack or BaseStackSpec()
     norm = (model or "").strip().lower()
-    if norm == spec.cangyuan_image_fallback_model.lower() or "nano-banana" in norm:
+    if norm == spec.cangyuan_image_default_model.lower():
+        return float(spec.cangyuan_image_default_cost_cny)
+    if norm == spec.cangyuan_image_fallback_model.lower():
         return float(spec.cangyuan_image_fallback_cost_cny)
-    if norm == spec.cangyuan_image_high_ref_model.lower() or norm.endswith("-2k") or norm.endswith("-4k"):
+    if norm == spec.cangyuan_image_high_ref_model.lower():
         return float(spec.cangyuan_image_high_ref_cost_cny)
     return float(spec.cangyuan_image_default_cost_cny)
 
@@ -149,11 +151,15 @@ def build_cangyuan_image_payload(
     resolved_model = (model or request.model or spec.cangyuan_image_default_model).strip()
     ref_uris = _collect_cangyuan_ref_uris(request)
 
-    is_nano_banana = "nano-banana" in resolved_model.lower()
+    is_primary = resolved_model == spec.cangyuan_image_default_model
+    is_nano_banana = (spec.image_payload == "quality" if is_primary
+                      else resolved_model == spec.cangyuan_image_fallback_model)
     is_gpt_2_6_base = resolved_model.lower() in _GPT_IMAGE_NO_QUALITY_MODELS
     is_gpt_2_6_high_ref = resolved_model.lower() == spec.cangyuan_image_high_ref_model.lower()
 
-    if is_nano_banana:
+    if is_primary:
+        max_refs = spec.cangyuan_image_default_max_refs
+    elif is_nano_banana:
         max_refs = spec.cangyuan_image_fallback_max_refs
     elif is_gpt_2_6_high_ref:
         max_refs = spec.cangyuan_image_high_ref_max_refs
@@ -326,7 +332,7 @@ class CangyuanImageProvider:
         target_host = urlparse(url).netloc.lower()
         headers: dict[str, str] = {}
         if target_host and target_host == base_host:
-            headers["Authorization"] = f"Bearer {api_key}"
+            headers["Authorization"] = self.config.base_stack.authorization("image", api_key)
 
         current_url = url
         for _ in range(5):
@@ -391,6 +397,7 @@ class CangyuanImageProvider:
         digest = compute_request_digest(
             {
                 "provider": ProviderName.CANGYUAN.value,
+                "route": spec.profile_digest,
                 "model": model,
                 "prompt": payload["prompt"],
                 "size": payload["size"],
@@ -432,7 +439,7 @@ class CangyuanImageProvider:
 
         api_key = self._require_api_key()
         headers = {
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": self.config.base_stack.authorization("image", api_key),
             "Content-Type": "application/json",
         }
         client = self._make_client()
@@ -510,7 +517,7 @@ class CangyuanImageProvider:
                 waited = 0.0
                 while True:
                     try:
-                        poll_resp = client.get(poll_url, headers={"Authorization": f"Bearer {api_key}"})
+                        poll_resp = client.get(poll_url, headers={"Authorization": self.config.base_stack.authorization("image", api_key)})
                     except httpx.HTTPError as exc:
                         safe_msg = redact_secrets(str(exc), [api_key])
                         raise ProviderError(
@@ -613,16 +620,19 @@ class CangyuanImageProvider:
     def generate_keyframe(self, request: ImageGenRequest) -> ImageGenResult:
         """Generate a 2K keyframe via Cangyuan (`gpt-image-2.6-sunburst` default -> `gemini-nano-banana-3` fallback)."""
         spec = self.config.base_stack
+        self.config.require_channel_access("image")
         use_fallback_explicit = bool(request.metadata.get("use_fallback_model", False))
         ref_count = len(request.reference_image_paths) + len(
             request.metadata.get("reference_image_urls") or []
         )
 
+        if use_fallback_explicit and not spec.image_fallback_enabled:
+            raise ValueError("This image route has no fallback model.")
         if use_fallback_explicit:
             primary_model = spec.cangyuan_image_fallback_model
         elif request.model:
             primary_model = request.model.strip()
-        elif ref_count > spec.cangyuan_image_default_max_refs and ref_count <= spec.cangyuan_image_fallback_max_refs:
+        elif spec.image_fallback_enabled and ref_count > spec.cangyuan_image_default_max_refs and ref_count <= spec.cangyuan_image_fallback_max_refs:
             primary_model = spec.cangyuan_image_fallback_model
         else:
             primary_model = spec.cangyuan_image_default_model
@@ -639,7 +649,7 @@ class CangyuanImageProvider:
             raise
         except ProviderError as primary_exc:
             can_fallback = (
-                self.enable_fallback
+                self.enable_fallback and spec.image_fallback_enabled
                 and primary_exc.retryable
                 and primary_model.lower() != spec.cangyuan_image_fallback_model.lower()
             )
@@ -695,7 +705,7 @@ class CangyuanVLMProvider:
 
     @property
     def base_url(self) -> str:
-        return self.config.cangyuan.direct_base_url.rstrip("/")
+        return (self.config.cangyuan.vision_base_url or self.config.cangyuan.direct_base_url).rstrip("/")
 
     def _require_vlm_key(self) -> str:
         secret = self.config.cangyuan.vlm_api_key
@@ -784,13 +794,15 @@ class CangyuanVLMProvider:
     def audit_visual(self, request: VLMAuditRequest | Any) -> VLMAuditResult:
         """Audit candidate frames/video via Cangyuan Gemini OpenAI-compatible chat endpoint."""
         spec = self.config.base_stack
+        self.config.require_channel_access("vision")
         model = str(getattr(request, "model", None) or spec.cangyuan_vlm_default_model).strip()
         parts, frames_inspected = self._build_content_parts(request)
-        est_cost = 0.03
+        est_cost = spec.vision_cost_cny
 
         digest = compute_request_digest(
             {
                 "provider": VlmProviderName.CANGYUAN.value,
+                "route": spec.profile_digest,
                 "model": model,
                 "prompt": str(getattr(request, "prompt", ""))[:2000],
                 "frames": frames_inspected,
@@ -827,7 +839,7 @@ class CangyuanVLMProvider:
             ],
         }
         headers = {
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": self.config.base_stack.authorization("vision", api_key),
             "Content-Type": "application/json",
         }
 
@@ -858,7 +870,7 @@ class CangyuanVLMProvider:
                     or "llm-gemini-aistudio" in safe_body.lower()
                     or (self.config.cangyuan.vlm_group or "").strip() == "LLM-Gemini-aistudio"
                 )
-                if is_empty_group:
+                if is_empty_group and "vision" not in spec.external_stages:
                     raise ProviderError(
                         f"Cangyuan VLM failed (HTTP {resp.status_code}): {safe_body}. {_CANGYUAN_VLM_REBIND_HINT}",
                         provider=VlmProviderName.CANGYUAN.value,

@@ -91,18 +91,18 @@ def resolve_autodl_workflow_id(
         request.fast_mode
         or request.metadata.get("fast_mode")
         or (config is not None and (config.fast_mode or config.autodl.fast_mode))
-        or explicit_model == fast_wf
+        or (bool(fast_wf) and explicit_model == fast_wf)
     )
     if explicit_model and explicit_model not in {default_wf, fast_wf}:
         # Only u24 / u08 are authorized live-verified video workflows in base_stack.yaml
         if explicit_model in {"auto", "autodl", "autodl_comfyui"}:
-            return fast_wf if is_fast else default_wf
+            return spec.workflow(is_fast)
         raise CapabilityMismatchError(
             f"Unsupported AutoDL workflow_id '{explicit_model}'. "
             f"Authorized workflows are '{default_wf}' (default) and '{fast_wf}' (高速版/fast_mode only).",
             provider=ProviderName.AUTODL.value,
         )
-    return fast_wf if is_fast else default_wf
+    return spec.workflow(is_fast)
 
 
 def map_autodl_resolution(
@@ -121,7 +121,7 @@ def map_autodl_resolution(
     res_low = raw_res.lower()
     if res_low not in {"480p", "768p"}:
         raise CapabilityMismatchError(
-            f"AutoDL minimax_h3_zm_u24/u08 supports only 480p and 768p resolutions ({sorted(allowed)}), "
+            f"The selected workflow supports only 480p and 768p resolutions ({sorted(allowed)}), "
             f"not '{resolution}'. Refusing to silently downgrade resolution.",
             provider=ProviderName.AUTODL.value,
         )
@@ -135,7 +135,7 @@ def map_autodl_resolution(
         mapped = f"{res_low}(1:1)"
     else:
         raise CapabilityMismatchError(
-            f"AutoDL minimax_h3_zm_u24/u08 does not support aspect_ratio='{aspect_ratio}'. "
+            f"The selected workflow does not support aspect_ratio='{aspect_ratio}'. "
             f"Allowed resolutions: {sorted(allowed)}.",
             provider=ProviderName.AUTODL.value,
         )
@@ -242,7 +242,7 @@ def build_autodl_video_payload(
     )
     if wants_last_frame and not allow_last_fallback:
         raise CapabilityMismatchError(
-            "AutoDL workflows minimax_h3_zm_u24 / minimax_h3_zm_u08 do NOT expose a native "
+            "The selected AutoDL-compatible workflow does NOT expose a native "
             "last_frame / end-frame lock parameter (honest capability diff per config/base_stack.yaml). "
             "Either set allow_last_frame_fallback=True to explicitly pass the end keyframe as an "
             "additional ref_image_* slot, or use local_composite / L5 hybrid assembly.",
@@ -464,7 +464,7 @@ class AutoDLVideoProvider:
     def _auth_headers(self, token: str) -> dict[str, str]:
         # Official AutoDL ComfyUI docs omit 'Bearer ' prefix; verified HTTP 200 live
         return {
-            "Authorization": token,
+            "Authorization": self.config.base_stack.authorization("video", token),
             "Content-Type": "application/json",
         }
 
@@ -478,7 +478,7 @@ class AutoDLVideoProvider:
         current_url = url
         for _ in range(5):
             cur_host = urlparse(current_url).netloc.lower()
-            headers = {"Authorization": token} if (cur_host and cur_host == base_host) else {}
+            headers = {"Authorization": self.config.base_stack.authorization("video", token)} if (cur_host and cur_host == base_host) else {}
             resp = client.get(current_url, headers=headers)
             if resp.status_code in (301, 302, 303, 307, 308):
                 loc = resp.headers.get("location")
@@ -516,8 +516,11 @@ class AutoDLVideoProvider:
         # Validate capability limits & build flat wire payload BEFORE spending/submitting!
         # Enforce live guard BEFORE staging any assets to remote storage!
         self.config.check_hypihub_forbidden(ProviderName.AUTODL.value)
+        self.config.require_channel_access("video")
         self.config.budget.require_live_allowed(ProviderName.AUTODL)
         self.config.validate_provider_allowed(ProviderName.AUTODL)
+
+        token = self._require_token()
 
         # Resolve configured AssetHost only if available (don't pass an unconfigured host)
         effective_host = self.asset_host
@@ -544,6 +547,7 @@ class AutoDLVideoProvider:
             {
                 "provider": ProviderName.AUTODL.value,
                 "workflow_id": workflow_id,
+                "route": spec.profile_digest,
                 **payload,
             }
         )
@@ -590,7 +594,6 @@ class AutoDLVideoProvider:
                     },
                 )
 
-            token = self._require_token()
             task_id = rec.external_task_id if (not should_submit and rec.state == "accepted") else None
 
             if task_id is None:
@@ -664,7 +667,7 @@ class AutoDLVideoProvider:
 
             while True:
                 try:
-                    poll_resp = client.get(poll_url, headers={"Authorization": token})
+                    poll_resp = client.get(poll_url, headers={"Authorization": self.config.base_stack.authorization("video", token)})
                 except httpx.HTTPError as exc:
                     safe_msg = redact_secrets(str(exc), [token])
                     raise ProviderError(

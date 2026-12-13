@@ -166,7 +166,7 @@ def _load_json_if_exists(paths: list[Path]) -> tuple[Path | None, dict[str, Any]
     return (None, None)
 
 
-def load_run_bundle(run_dir: Path | str) -> ReportBundle:
+def load_run_bundle(run_dir: Path | str, *, include_candidates: bool = True) -> ReportBundle:
     """Load `ProductBible`, `ShotPlan`, `IterationState`, and all `AuditReport`s from `run_dir`."""
     base = Path(run_dir).resolve()
 
@@ -210,7 +210,7 @@ def load_run_bundle(run_dir: Path | str) -> ReportBundle:
 
     # Load per-candidate audits
     candidate_audits: dict[str, AuditReport] = {}
-    if iteration_state is not None:
+    if include_candidates and iteration_state is not None:
         for shot_state in iteration_state.shots:
             for cand in shot_state.candidates:
                 audit_path = _resolve_existing_path(cand.audit_report_path, base)

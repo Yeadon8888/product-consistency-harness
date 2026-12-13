@@ -16,6 +16,8 @@ from consistency_harness.inspector.scorer import DIMENSION_WEIGHTS, apply_vlm_ve
 from consistency_harness.models import AuditReport, ProviderName, RunStatus, ShotStatus, ViewRole
 from consistency_harness.planner.shot_planner import plan_shots
 from consistency_harness.providers.registry import ProviderRegistry
+from consistency_harness.reporting.progress import progress
+from consistency_harness.reporting.html_report import load_run_bundle
 
 HERO = """## Shot 1: Hero Packshot Logo Close-up (2s)
 Visual: Clean white studio tabletop hero packshot focusing on the front FLOWFIELD LUMIERE label.
@@ -115,6 +117,9 @@ def test_pending_review_resumes_original_media(tmp_path, synthetic_product_asset
         state = result.iteration_state
         assert state.status == RunStatus.AWAITING_REVIEW
         pending = state.metadata["pending_review"]
+        handoff = progress(load_run_bundle(root))
+        assert handoff["next_action"] == "independent_review"
+        assert handoff["review"]["stage"] == pending["stage"]
         stages.append(pending["stage"])
         path = Path(pending["path"])
         det = path.with_name("deterministic_report.json")
@@ -137,6 +142,7 @@ def test_pending_review_resumes_original_media(tmp_path, synthetic_product_asset
                 apply_vlm_verdict(det, bad)
         applied = apply_vlm_verdict(det, _verdict(report), out_path=path)
         assert applied.passed, applied.decision
+        assert progress(load_run_bundle(root))["next_action"] == "resume"
         if pending["stage"] == "assembled_video":
             media = Path(applied.artifact_path)
             content = media.read_bytes()

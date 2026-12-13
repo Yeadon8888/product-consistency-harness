@@ -4,11 +4,19 @@
 
 **从已确认的商品母版开始**　查看[操作说明](docs/reviewed_masters.md)和[虚构服装事实卡](examples/reviewed_masters/product_truth.example.json)。整组复核后再生成，待审任务可以原地恢复。缺少源图、关键帧不合格或成片缺失时，任务无法通过。
 
+**Agent 负责执行，看板只展示进度。** 把商品素材和脚本交给宿主 Agent。它选择已授权的模型、规划分镜、核算预算、组织独立复核、返工和交付核验。付费和启用新渠道前在对话里确认。打开看板无需上传素材、填写参数或点击重试。
+
+```bash
+.venv/bin/consistency-harness dashboard
+```
+
+浏览器打开 [本地只读看板](http://127.0.0.1:8765/)。看板每 5 秒读取一次 `runs/`，展示任务进度、缺少的参考图、待复核镜头、返工次数、分数、预算和成片。关闭看板不会取消运行中的任务。Agent 使用 [执行说明](skills/product-consistency-harness/SKILL.md) 和 [模型配置](docs/model_profiles.md) 接手工作。
+
 ---
 
 ## 1. 团队默认底层工具栈 (Strict Verified Base Stack — SSOT)
 
-所有底层端点、模型 ID、参数限额与安全护栏均以 [`config/base_stack.yaml`](./config/base_stack.yaml) 为**唯一真相来源 (SSOT)**，分发版验证说明见 [`docs/base_stack_verification.md`](./docs/base_stack_verification.md)：
+默认端点、模型 ID、参数限额与安全护栏见 [`config/base_stack.yaml`](./config/base_stack.yaml)，可选方案见 [`config/model_profiles.yaml`](./config/model_profiles.yaml)，分发版验证说明见 [`docs/base_stack_verification.md`](./docs/base_stack_verification.md)：
 
 | 能力层 | 默认授权工具 / 模型 ID | 严格工程护栏 |
 | --- | --- | --- |
@@ -50,7 +58,7 @@ Product Photos + Constraints + Script
     L1 Prompt Patch -> L2 Keyframe Re-Anchor -> L3 Temporal Tighten -> L4 Strategy/Model Switch
     -> L5 Deterministic Local Hybrid Alpha Composite / Front+Back Split.
   │
-  ▼ [Stage 7 · Local Hypit Assembly (NO HypiHub) + HTML Diff Report & Web Studio]
+  ▼ [Stage 7 · Local Hypit Assembly (NO HypiHub) + HTML Diff Report & Read-Only Dashboard]
     Local SVML/SVS/SVRun Hypit build (`assemble-hypit`) + FFmpeg fallback + `audit_report.html` + FastAPI UI.
 ```
 
@@ -158,7 +166,9 @@ Product Photos + Constraints + Script
 | `iterate` | Stage 6：单镜外科重迭代（支持 L1–L5 强制升级、Prompt/策略覆写与 `--fast`） | `.venv/bin/consistency-harness iterate --run-dir runs/bootstrap_smoke --shot shot_01 --force-level L5_HYBRID_COMPOSITE_OR_SPLIT` |
 | `assemble-hypit` | Stage 7：生成零 HypiHub 本地 Hypit SVML/SVS/SVRun 工程并导出终片（内置 FFmpeg 兜底） | `.venv/bin/consistency-harness assemble-hypit --run-dir runs/bootstrap_smoke` |
 | `report` | 生成/刷新独立 `audit_report.html` 并打印终端一致性轨迹表 | `.venv/bin/consistency-harness report --run-dir runs/bootstrap_smoke` |
-| `ui` | 启动本地 FastAPI Web Studio（含 AutoDL 高速版开关、逐帧 Diff 与单镜重迭代） | `.venv/bin/consistency-harness ui --host 127.0.0.1 --port 8765` |
+| `models` | 供 Agent 比较模型、价格与能力限制 | `consistency-harness models --json` |
+| `status` | 查询任务当前阶段和 Agent 下一步动作 | `consistency-harness status --run-dir "$RUN_DIR" --json` |
+| `dashboard` 或 `ui` | 本地只读看板，旧网页的上传和返工接口已移除 | `consistency-harness dashboard --host 127.0.0.1 --port 8765` |
 
 ---
 
@@ -170,6 +180,7 @@ Product Photos + Constraints + Script
 ├── README.md                                    # 本项目总览与快速指南
 ├── pyproject.toml                               # Python 包配置与 CLI 入口
 ├── config/
+│   ├── model_profiles.yaml                      # 可复用的模型方案
 │   └── base_stack.yaml                          # 团队默认底层工具栈 SSOT（零密钥）
 ├── scripts/
 │   └── bootstrap.sh                             # 一键幂等部署 + ¥0 离线自愈冒烟脚本
@@ -187,7 +198,7 @@ Product Photos + Constraints + Script
 │   ├── providers/{cangyuan,autodl,registry}.py  # 沧元生图/VLM + AutoDL ComfyUI + 严格路由
 │   ├── assembly/{hypit_composer,composer}.py    # 本地 Hypit（零 HypiHub）与 FFmpeg 合成
 │   ├── bible/ planner/ inspector/ controller/   # Stage 1–6 核心引擎 + agent-native VLM 钩子
-│   ├── reporting/ web/ cli.py                   # HTML Diff 报告、Web Studio UI 与 CLI
+│   ├── reporting/ web/ cli.py                   # HTML Diff 报告、只读看板 与 CLI
 └── tests/                                       # 全离线自动化测试套件（¥0，零外网付费调用）
 ```
 
